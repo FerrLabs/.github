@@ -82,7 +82,7 @@ on:
         required: false
         default: 3
       runner:
-        description: 'GitHub Actions runner label for the build job (the heavy one). Leave empty for `ferrlabs-k8s-large` on a private FerrLabs repository and `ubuntu-latest` anywhere else, including a private repository outside the organisation.'
+        description: 'GitHub Actions runner label for the build job (the heavy one). Leave empty for `ferrlabs-k8s` on a private FerrLabs repository and `ubuntu-latest` anywhere else, including a private repository outside the organisation.'
         type: string
         required: false
         default: ''
@@ -195,7 +195,7 @@ jobs:
   build:
     name: Build & push
     needs: hadolint
-    runs-on: ${{ inputs.runner != '' && inputs.runner || (github.event.repository.private && github.repository_owner == 'FerrLabs' && 'ferrlabs-k8s-large' || 'ubuntu-latest') }}
+    runs-on: ${{ inputs.runner != '' && inputs.runner || (github.event.repository.private && github.repository_owner == 'FerrLabs' && 'ferrlabs-k8s' || 'ubuntu-latest') }}
     outputs:
       digest: ${{ steps.push.outputs.digest }}
     steps:
@@ -499,9 +499,6 @@ jobs:
     name: Trivy (CVE scan)
     needs: build
     if: inputs.push
-    # medium, not inputs.runner (-large): Trivy just pulls the pushed image
-    # from the registry and scans it — no buildah/compile, so it doesn't need
-    # the scarce 2-slot large tier. Frees a large slot per docker-build run.
     runs-on: ${{ inputs.helper-runner != '' && inputs.helper-runner || (github.event.repository.private && github.repository_owner == 'FerrLabs' && 'ferrlabs-k8s' || 'ubuntu-latest') }}
     steps:
       # Trivy reads ~/.docker/config.json to pull the image; without this a
@@ -679,8 +676,6 @@ jobs:
     name: SBOM (Syft → CycloneDX)
     needs: build
     if: inputs.push
-    # medium, not inputs.runner (-large): Syft pulls the pushed image and
-    # generates the SBOM — no buildah/compile, so no need for the large tier.
     runs-on: ${{ inputs.helper-runner != '' && inputs.helper-runner || (github.event.repository.private && github.repository_owner == 'FerrLabs' && 'ferrlabs-k8s' || 'ubuntu-latest') }}
     steps:
       # Syft pulls the image via the Docker keychain (~/.docker/config.json);
