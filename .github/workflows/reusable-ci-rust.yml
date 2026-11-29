@@ -8,7 +8,7 @@ on:
         type: string
         default: '.'
       runner:
-        description: 'Override the runner label. Empty (default) auto-selects by repo visibility: private repos use the self-hosted ferrlabs-k8s pool (ferrlabs-k8s-large for build/test jobs), public repos use ubuntu-latest.'
+        description: 'Override the runner label. Empty (default) auto-selects by repo visibility: private repos use the self-hosted ferrlabs-k8s pool, public repos use ubuntu-latest.'
         type: string
         default: ''
       rust-toolchain:
@@ -120,7 +120,7 @@ on:
         type: string
         default: ''
       run-integration-tests:
-        description: 'Run a DB-backed integration step against the shared CI Postgres (postgres-ci in ns github-runner). Creates a fresh per-run database, runs the tests, drops it. Runs on the normal ferrlabs-k8s pool (Postgres is external, so the large pool is not needed).'
+        description: 'Run a DB-backed integration step against the shared CI Postgres (postgres-ci in ns github-runner). Creates a fresh per-run database, runs the tests, drops it. Runs on the normal ferrlabs-k8s pool.'
         type: boolean
         default: false
       integration-args:
@@ -191,7 +191,7 @@ jobs:
         github.event_name != 'push' ||
         !startsWith(github.event.head_commit.message, 'chore(release):')
       )
-    runs-on: ${{ inputs.runner != '' && inputs.runner || (github.event.repository.private && 'ferrlabs-k8s-large' || 'ubuntu-latest') }}
+    runs-on: ${{ inputs.runner != '' && inputs.runner || (github.event.repository.private && 'ferrlabs-k8s' || 'ubuntu-latest') }}
     defaults:
       run:
         working-directory: ${{ inputs.working-directory }}
@@ -347,9 +347,9 @@ jobs:
           retention-days: 1
 
   # DB-backed integration tests. Postgres is provided out-of-band by the shared
+  # DB-backed integration tests. Postgres is provided out-of-band by the shared
   # `postgres-ci` pod (ns github-runner) instead of being apt-installed inside
-  # the runner, so this job runs on the normal `ferrlabs-k8s` pool rather than
-  # the scarce `-large` one. Each run gets an isolated, throwaway database.
+  # the runner. Each run gets an isolated, throwaway database.
   integration:
     name: Integration Tests
     if: |
@@ -701,7 +701,7 @@ jobs:
         github.event_name != 'push' ||
         !startsWith(github.event.head_commit.message, 'chore(release):')
       )
-    runs-on: ${{ inputs.runner != '' && inputs.runner || (github.event.repository.private && 'ferrlabs-k8s-large' || 'ubuntu-latest') }}
+    runs-on: ${{ inputs.runner != '' && inputs.runner || (github.event.repository.private && 'ferrlabs-k8s' || 'ubuntu-latest') }}
     defaults:
       run:
         working-directory: ${{ inputs.working-directory }}

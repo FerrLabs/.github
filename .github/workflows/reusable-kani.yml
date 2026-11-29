@@ -30,7 +30,7 @@ permissions:
 jobs:
   kani:
     name: Kani
-    runs-on: ${{ inputs.runner != '' && inputs.runner || (github.event.repository.private && 'ferrlabs-k8s-large' || 'ubuntu-latest') }}
+    runs-on: ${{ inputs.runner != '' && inputs.runner || (github.event.repository.private && 'ferrlabs-k8s' || 'ubuntu-latest') }}
     timeout-minutes: ${{ inputs.timeout-minutes }}
     permissions:
       contents: read
