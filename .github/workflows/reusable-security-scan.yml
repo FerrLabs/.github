@@ -48,16 +48,6 @@ on:
         type: boolean
         required: false
         default: false
-      fail-on-snyk:
-        description: 'Fail the workflow on vulnerabilities found by Snyk. Quota-exhaustion and Snyk errors never fail regardless of this.'
-        type: boolean
-        required: false
-        default: false
-      snyk-test-args:
-        description: 'Extra args for `snyk test` (e.g. `--all-projects --severity-threshold=high`)'
-        type: string
-        required: false
-        default: '--all-projects'
       runner:
         description: 'Override the runner label. Empty (default) auto-selects by repo visibility: private repos use the self-hosted ferrlabs-k8s pool, public repos use ubuntu-latest.'
         type: string
@@ -69,11 +59,10 @@ on:
           binaires qui lisent des fichiers et un lockfile. Vide (défaut) =
           `ferrlabs-k8s-light` sur les dépôts privés.
 
-          Les trois autres jobs restent sur `runner` : `opengrep` est un moteur
+          Les deux autres jobs restent sur `runner` : `opengrep` est un moteur
           SAST qui charge l'arbre syntaxique du dépôt et dépasse couramment le
-          gigaoctet, `trufflehog` clone l'historique complet, et `snyk` résout
-          l'arbre de dépendances. Les envoyer sur `light` produirait des OOM,
-          pas un ralentissement.
+          gigaoctet, et `trufflehog` clone l'historique complet. Les envoyer
+          sur `light` produirait des OOM, pas un ralentissement.
 
           Ignoré si `runner` est fourni : un appelant qui impose un runner
           l'impose partout.
@@ -95,10 +84,6 @@ on:
         type: boolean
         required: false
         default: true
-    secrets:
-      SNYK_TOKEN:
-        description: 'Snyk API token. Without it the Snyk job skips.'
-        required: false
 
 concurrency:
   group: reusable-security-scan-${{ github.workflow }}-${{ github.ref }}
@@ -386,62 +371,6 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
-  snyk:
-    name: snyk (deps)
-    runs-on: ${{ inputs.runner != '' && inputs.runner || (github.event.repository.private && 'ferrlabs-k8s' || 'ubuntu-latest') }}
-    if: ${{ !github.event.repository.private || inputs.run-on-private }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - name: Guard on SNYK_TOKEN
-        id: guard
-        env:
-          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
-        run: |
-          if [ -z "$SNYK_TOKEN" ]; then
-            echo "::notice::SNYK_TOKEN not set — skipping Snyk scan (soft pass)."
-            echo "run=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          fi
-      - name: Install Snyk CLI
-        if: steps.guard.outputs.run == 'true'
-        run: npm install -g snyk@1
-      - name: Run snyk test (soft-pass on quota / errors)
-        if: steps.guard.outputs.run == 'true'
-        env:
-          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
-          SNYK_TEST_ARGS: ${{ inputs.snyk-test-args }}
-        run: |
-          set +e
-          OUT=$(snyk test $SNYK_TEST_ARGS --sarif-file-output=snyk.sarif 2>&1)
-          EXIT=$?
-          set -e
-          echo "$OUT"
-          # Monthly private-test quota exhaustion must never show as a failing check.
-          if echo "$OUT" | grep -qiE "used your limit|monthly limit|test limit|reached your.*limit|limit of (private )?tests"; then
-            echo "::warning::Snyk test quota exhausted — soft pass. Raise the plan quota or wait for the monthly reset."
-            exit 0
-          fi
-          # snyk exit codes: 0 = no vulns, 1 = vulns found, 2 = error, 3 = no supported projects.
-          if [ "$EXIT" -ge 2 ]; then
-            echo "::warning::Snyk errored (exit $EXIT) — not failing the scan."
-            exit 0
-          fi
-          if [ "$EXIT" = "1" ]; then
-            echo "::warning::Snyk found vulnerabilities — see the Security tab (SARIF). Set fail-on-snyk: true to make this blocking."
-            if [ "${{ inputs.fail-on-snyk }}" = "true" ]; then
-              exit 1
-            fi
-          fi
-          exit 0
-      - name: Upload SARIF
-        if: always() && hashFiles('snyk.sarif') != ''
-        uses: github/codeql-action/upload-sarif@b96794f015dfd88f77b49b1c93e0fa7110f94c63 # v4
-        with:
-          sarif_file: snyk.sarif
-          category: snyk
-        continue-on-error: true
-
   # The reason #202 sat open for as long as it did: when the private gate
   # blocked every job, the workflow still reported success. A skipped run and
   # a clean run were indistinguishable in the UI, in the checks API, and in
@@ -452,14 +381,14 @@ jobs:
   # counting it would fire this on every ordinary run.
   scanned:
     name: Scans ran
-    needs: [gitleaks, osv-scanner, opengrep, zizmor, snyk]
+    needs: [gitleaks, osv-scanner, opengrep, zizmor]
     if: always()
     runs-on: ${{ inputs.runner != '' && inputs.runner || inputs.light-runner != '' && inputs.light-runner || (github.event.repository.private && 'ferrlabs-k8s-light' || 'ubuntu-latest') }}
     permissions: {}
     steps:
       - name: Assert the scan jobs were not all skipped
         env:
-          RESULTS: ${{ needs.gitleaks.result }} ${{ needs.osv-scanner.result }} ${{ needs.opengrep.result }} ${{ needs.zizmor.result }} ${{ needs.snyk.result }}
+          RESULTS: ${{ needs.gitleaks.result }} ${{ needs.osv-scanner.result }} ${{ needs.opengrep.result }} ${{ needs.zizmor.result }}
           IS_PRIVATE: ${{ github.event.repository.private }}
         run: |
           set -euo pipefail
@@ -474,4 +403,4 @@ jobs:
                  "otherwise remove \`run-on-private: false\`. See FerrLabs/.github#202."
             exit 1
           fi
-          echo "ok — ${ran}/5 scan jobs ran (results: ${RESULTS})"
+          echo "ok — ${ran}/4 scan jobs ran (results: ${RESULTS})"
