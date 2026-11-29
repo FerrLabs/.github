@@ -1,0 +1,52 @@
+name: All passed self-test
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/reusable-all-passed.yml'
+      - '.github/workflows/all-passed-selftest.yml'
+      - 'scripts/all-passed/**'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/reusable-all-passed.yml'
+      - '.github/workflows/all-passed-selftest.yml'
+      - 'scripts/all-passed/**'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions: {}
+
+jobs:
+  cases:
+    name: Verdict cases
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: pip install --quiet pyyaml==6.0.2
+      - run: scripts/all-passed/test.sh
+
+  skipped-probe:
+    name: Skipped probe
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - run: exit 1
+
+  all-passed:
+    name: All passed
+    if: always()
+    needs: [cases, skipped-probe]
+    uses: ./.github/workflows/reusable-all-passed.yml
+    with:
+      needs: ${{ toJSON(needs) }}
+      allow-skipped: skipped-probe
+      must-run: cases

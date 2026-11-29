@@ -1,0 +1,99 @@
+name: Reusable — All passed
+
+on:
+  workflow_call:
+    inputs:
+      needs:
+        description: 'The calling job''s needs context serialized with toJSON(needs). Empty, malformed or an empty object fails.'
+        type: string
+        required: true
+      allow-skipped:
+        description: 'Job ids (space, comma or newline separated) whose `skipped` result passes. Every other skipped job fails.'
+        type: string
+        required: false
+        default: ''
+      must-run:
+        description: 'Job ids that must be present in needs and succeed. Listing one that is absent from needs, or also in allow-skipped, fails.'
+        type: string
+        required: false
+        default: ''
+      runner:
+        description: 'Override the runner label. Empty (default) auto-selects by repo visibility: private repos use ferrlabs-k8s-light, public repos use ubuntu-latest.'
+        type: string
+        required: false
+        default: ''
+
+permissions: {}
+
+jobs:
+  verdict:
+    name: All passed
+    runs-on: ${{ inputs.runner != '' && inputs.runner || (github.event.repository.private && 'ferrlabs-k8s-light' || 'ubuntu-latest') }}
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Check every needed job
+        env:
+          NEEDS_JSON: ${{ inputs.needs }}
+          ALLOW_SKIPPED: ${{ inputs.allow-skipped }}
+          MUST_RUN: ${{ inputs.must-run }}
+        run: |
+          set -euo pipefail
+          summary=${GITHUB_STEP_SUMMARY:-/dev/null}
+
+          die() {
+            echo "::error title=All passed::$1"
+            printf '### All passed: failed\n\n%s\n' "$1" >> "$summary"
+            exit 1
+          }
+
+          ids() {
+            jq -nc --arg s "$1" '$s | [splits("[\\s,]+")] | map(select(. != "")) | unique'
+          }
+
+          jq -se 'length == 1 and (.[0] | type == "object" and length > 0 and all(.[]; type == "object" and (.result | type) == "string"))' \
+            <<<"${NEEDS_JSON}" >/dev/null 2>&1 \
+            || die 'The needs input is empty or not a needs context. Pass toJSON(needs) from a job with a non empty needs list.'
+
+          allow=$(ids "${ALLOW_SKIPPED}")
+          must=$(ids "${MUST_RUN}")
+
+          problems=$(jq -r --argjson allow "${allow}" --argjson must "${must}" '
+            keys as $jobs
+            | (($allow + $must | unique) - $jobs | map("\(.) is listed but not in needs")),
+              ($allow - ($allow - $must) | map("\(.) is in both allow-skipped and must-run"))
+            | .[]' <<<"${NEEDS_JSON}")
+          [ -z "${problems}" ] || die "Inputs do not match needs: $(paste -sd ';' <<<"${problems}" | sed 's/;/; /g')"
+
+          rows=$(jq -c --argjson allow "${allow}" --argjson must "${must}" '
+            to_entries | sort_by(.key) | map(
+              .key as $job | .value.result as $result | {
+                job: $job,
+                result: $result,
+                verdict: (
+                  if $result == "success" then "pass"
+                  elif $result == "skipped" and ($job | IN($must[])) then "fail: must run"
+                  elif $result == "skipped" and ($job | IN($allow[])) then "pass: skip allowed"
+                  elif $result == "skipped" then "fail: skip not allowed"
+                  else "fail" end
+                )
+              })' <<<"${NEEDS_JSON}")
+
+          {
+            echo '### All passed'
+            echo
+            echo '| Job | Result | Verdict |'
+            echo '|---|---|---|'
+            jq -r '.[] | "| `\(.job)` | \(.result) | \(.verdict) |"' <<<"${rows}"
+          } >> "$summary"
+
+          printf '%-40s %-10s %s\n' JOB RESULT VERDICT
+          jq -r '.[] | [.job, .result, .verdict] | @tsv' <<<"${rows}" \
+            | while IFS=$'\t' read -r job result verdict; do printf '%-40s %-10s %s\n' "$job" "$result" "$verdict"; done
+
+          failed=$(jq -r 'map(select(.verdict | startswith("fail")) | "\(.job) (\(.result))") | join(", ")' <<<"${rows}")
+          if [ -n "${failed}" ]; then
+            echo "::error title=All passed::Failing jobs: ${failed}"
+            exit 1
+          fi
+          echo "All $(jq length <<<"${rows}") needed jobs passed."
