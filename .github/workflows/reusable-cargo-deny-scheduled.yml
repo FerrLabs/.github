@@ -1,0 +1,108 @@
+name: Reusable - Cargo deny scheduled
+
+on:
+  workflow_call:
+    inputs:
+      directories:
+        description: 'Space-separated crate roots to check, relative to the repository root'
+        type: string
+        default: '.'
+      deny-flags:
+        description: 'Flags passed to cargo deny before the check subcommand, applied to every directory'
+        type: string
+        default: ''
+      runner:
+        description: 'Override the runner label. Empty (default) auto-selects by repo visibility: private repos use the self-hosted ferrlabs-k8s pool, public repos use ubuntu-latest.'
+        type: string
+        default: ''
+      issue-title:
+        description: 'Title of the issue opened or updated while the check fails'
+        type: string
+        default: 'Scheduled cargo deny check failing on main'
+
+permissions:
+  contents: read
+
+jobs:
+  deny:
+    name: Cargo deny advisories
+    runs-on: ${{ inputs.runner != '' && inputs.runner || (github.event.repository.private && 'ferrlabs-k8s' || 'ubuntu-latest') }}
+    permissions:
+      contents: read
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      ISSUE_TITLE: ${{ inputs.issue-title }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # master
+        with:
+          toolchain: stable
+      - uses: taiki-e/install-action@76c2e6406e52637deed7160d77bded76bd83e06e # v2.87.14
+        with:
+          tool: cargo-deny
+      - name: Advisory database cache key
+        id: advisory-db-key
+        run: echo "day=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+      - name: Cache the RustSec advisory database
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.cargo/advisory-dbs
+          key: advisory-db-${{ steps.advisory-db-key.outputs.day }}
+          restore-keys: advisory-db-
+      - name: cargo deny check advisories
+        env:
+          DIRECTORIES: ${{ inputs.directories }}
+          DENY_FLAGS: ${{ inputs.deny-flags }}
+        run: |
+          status=0
+          : > "$RUNNER_TEMP/deny-report.txt"
+          for dir in $DIRECTORIES; do
+            echo "::group::$dir"
+            (
+              cd "$dir"
+              for attempt in 1 2 3; do
+                cargo deny $DENY_FLAGS fetch db && exit 0
+                [ "$attempt" = "3" ] && exit 1
+                sleep $((attempt * 15))
+              done
+            ) || { echo "could not fetch the advisory database for $dir" >> "$RUNNER_TEMP/deny-report.txt"; status=1; echo "::endgroup::"; continue; }
+            if ! (cd "$dir" && cargo deny --color never $DENY_FLAGS check -D advisory-not-detected advisories) 2> "$RUNNER_TEMP/deny-out.txt"; then
+              status=1
+              echo "$dir" >> "$RUNNER_TEMP/deny-report.txt"
+              grep -E '^(error|warning)\[|ID:|id = "RUSTSEC' "$RUNNER_TEMP/deny-out.txt" | cut -c1-160 >> "$RUNNER_TEMP/deny-report.txt" || true
+            fi
+            cat "$RUNNER_TEMP/deny-out.txt"
+            echo "::endgroup::"
+          done
+          exit $status
+      - name: Open or update the failure issue
+        if: failure()
+        run: |
+          {
+            echo "The scheduled cargo deny advisories check failed on the default branch."
+            echo
+            echo "Run: $RUN_URL"
+            echo
+            echo '```'
+            head -c 20000 "$RUNNER_TEMP/deny-report.txt" 2>/dev/null
+            echo '```'
+          } > "$RUNNER_TEMP/issue-body.md"
+          number=$(gh issue list --state open --search "in:title \"$ISSUE_TITLE\"" --json number,title | jq -r --arg t "$ISSUE_TITLE" '[.[] | select(.title == $t)][0].number // empty')
+          if [ -n "$number" ]; then
+            gh issue edit "$number" --body-file "$RUNNER_TEMP/issue-body.md"
+          else
+            gh issue create --title "$ISSUE_TITLE" --body-file "$RUNNER_TEMP/issue-body.md"
+          fi
+      - name: Close the failure issue
+        if: success()
+        run: |
+          number=$(gh issue list --state open --search "in:title \"$ISSUE_TITLE\"" --json number,title | jq -r --arg t "$ISSUE_TITLE" '[.[] | select(.title == $t)][0].number // empty')
+          if [ -n "$number" ]; then
+            gh issue close "$number" --comment "The check passes again: $RUN_URL"
+          fi

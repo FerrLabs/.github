@@ -63,6 +63,10 @@ on:
         description: 'Run cargo deny check (advisories + bans + licenses + sources)'
         type: boolean
         default: true
+      deny-fail-on-unused-ignores:
+        description: 'Fail cargo deny when an advisories ignore in deny.toml no longer matches any crate (advisory-not-detected), instead of only warning'
+        type: boolean
+        default: false
       enable-machete:
         description: 'Run cargo machete (unused deps)'
         type: boolean
@@ -654,6 +658,7 @@ jobs:
         if: inputs.enable-deny
         env:
           DENY_FLAGS: ${{ inputs.deny-flags }}
+          DENY_UNUSED_IGNORES: ${{ inputs.deny-fail-on-unused-ignores }}
         run: |
           for attempt in 1 2 3; do
             if cargo deny fetch db; then
@@ -666,7 +671,11 @@ jobs:
             echo "advisory database fetch failed (attempt $attempt), retrying"
             sleep $((attempt * 15))
           done
-          cargo deny $DENY_FLAGS check
+          LINTS=""
+          if [ "$DENY_UNUSED_IGNORES" = "true" ]; then
+            LINTS="-D advisory-not-detected"
+          fi
+          cargo deny $DENY_FLAGS check $LINTS
       - name: cargo machete (unused deps)
         if: inputs.enable-machete
         run: |
