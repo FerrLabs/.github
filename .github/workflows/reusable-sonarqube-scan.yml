@@ -52,7 +52,7 @@ on:
         default: ''
     secrets:
       SONAR_TOKEN:
-        required: true
+        required: false
 
 concurrency:
   group: reusable-sonarqube-scan-${{ inputs.project-key }}-${{ inputs.working-directory }}-${{ inputs.concurrency-key }}-${{ github.workflow }}-${{ github.ref }}
@@ -121,3 +121,121 @@ jobs:
             -Dsonar.exclusions=${{ inputs.exclusions }}
             ${{ steps.sast.outputs.scanner-args }}
             ${{ inputs.args }}
+
+  pr-gate:
+    name: SonarQube PR gate
+    if: github.event_name == 'pull_request' && vars.SONAR_PR_GATE != 'off'
+    runs-on: ${{ inputs.runner != '' && inputs.runner || (github.event.repository.private && 'ferrlabs-k8s' || 'ubuntu-latest') }}
+    timeout-minutes: 45
+    env:
+      SONAR_URL: http://127.0.0.1:9000
+      PROJECT_DIR: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .sonar-pr-gate
+          sparse-checkout: scripts/sonar-pr-gate
+          persist-credentials: false
+
+      - name: Move the gate scripts out of the analysed tree
+        run: mv .sonar-pr-gate "$RUNNER_TEMP/sonar-pr-gate"
+
+      - name: Download coverage report
+        if: inputs.coverage-artifact != ''
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        continue-on-error: true
+        with:
+          name: ${{ inputs.coverage-artifact }}
+          path: ${{ inputs.working-directory }}/.sonarcov
+
+      - name: Download coverage reports (multi-component)
+        if: inputs.coverage-artifact-pattern != ''
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        continue-on-error: true
+        with:
+          pattern: ${{ inputs.coverage-artifact-pattern }}
+          merge-multiple: true
+          path: ${{ inputs.working-directory }}/.sonarcov
+
+      - uses: actions/setup-java@03ad4de0992f5dab5e18fcb136590ce7c4a0ac95 # v5.6.0
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Start a throwaway SonarQube
+        id: server
+        env:
+          SONAR_HOST: ${{ vars.SONAR_HOST_URL || 'https://sonar.ferrlabs.com' }}
+        run: |
+          version=$(curl -fsS --retry 3 "$SONAR_HOST/api/server/version")
+          "$RUNNER_TEMP/sonar-pr-gate/scripts/sonar-pr-gate/start-server.sh" "$version" "$RUNNER_TEMP/sonarqube"
+          token=$(python3 "$RUNNER_TEMP/sonar-pr-gate/scripts/sonar-pr-gate/gate.py" token)
+          echo "::add-mask::$token"
+          echo "token=$token" >> "$GITHUB_OUTPUT"
+
+      - name: Check out the base of the pull request
+        id: base
+        run: |
+          git checkout --quiet --detach HEAD^1
+          if [ "$PROJECT_DIR" = . ] || [ -n "$(git ls-tree --name-only HEAD -- "$PROJECT_DIR")" ]; then
+            echo "analyse=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Scan the base
+        if: steps.base.outputs.analyse == 'true'
+        uses: SonarSource/sonarqube-scan-action@ba9859eae8dd6bd29e412f25ddbbef3d032000f4 # v8
+        env:
+          SONAR_TOKEN: ${{ steps.server.outputs.token }}
+          SONAR_HOST_URL: ${{ env.SONAR_URL }}
+        with:
+          projectBaseDir: ${{ inputs.working-directory }}
+          args: >
+            -Dsonar.projectKey=pr-gate
+            -Dsonar.exclusions=${{ inputs.exclusions }}
+            ${{ inputs.args }}
+            -Dsonar.qualitygate.wait=false
+
+      - name: Record the issues of the base
+        if: steps.base.outputs.analyse == 'true'
+        env:
+          SONAR_TOKEN: ${{ steps.server.outputs.token }}
+        run: >
+          python3 "$RUNNER_TEMP/sonar-pr-gate/scripts/sonar-pr-gate/gate.py" snapshot
+          --directory "$PROJECT_DIR" --baseline "$RUNNER_TEMP/sonar-baseline.json"
+
+      - name: Check out the pull request
+        run: git checkout --quiet --detach "$GITHUB_SHA"
+
+      - name: Scan the pull request
+        uses: SonarSource/sonarqube-scan-action@ba9859eae8dd6bd29e412f25ddbbef3d032000f4 # v8
+        env:
+          SONAR_TOKEN: ${{ steps.server.outputs.token }}
+          SONAR_HOST_URL: ${{ env.SONAR_URL }}
+        with:
+          projectBaseDir: ${{ inputs.working-directory }}
+          args: >
+            -Dsonar.projectKey=pr-gate
+            -Dsonar.exclusions=${{ inputs.exclusions }}
+            ${{ inputs.args }}
+            -Dsonar.qualitygate.wait=false
+
+      - name: Quality gate on what the pull request introduces
+        env:
+          SONAR_TOKEN: ${{ steps.server.outputs.token }}
+          HAS_COVERAGE: ${{ inputs.coverage-artifact != '' || inputs.coverage-artifact-pattern != '' }}
+        run: |
+          coverage=()
+          if [ "$HAS_COVERAGE" = true ]; then coverage=(--coverage); fi
+          python3 "$RUNNER_TEMP/sonar-pr-gate/scripts/sonar-pr-gate/gate.py" verdict \
+            --directory "$PROJECT_DIR" --baseline "$RUNNER_TEMP/sonar-baseline.json" "${coverage[@]}"
+
+      - name: SonarQube server log
+        if: failure() && steps.server.outcome == 'failure'
+        run: tail -n 200 "$RUNNER_TEMP/sonarqube/sonarqube.log"
