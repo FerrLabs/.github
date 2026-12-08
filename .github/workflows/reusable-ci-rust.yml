@@ -857,11 +857,11 @@ jobs:
     # !cancelled() so analysis runs even when the coverage job is skipped
     # (enable-coverage false / release commit) or fails — keep enable-coverage on
     # for full reports.
-    if: inputs.enable-sonar && github.event_name != 'pull_request' && !cancelled()
+    if: inputs.enable-sonar && !cancelled()
     needs: [test, coverage]
     permissions:
       contents: read
-    uses: FerrLabs/.github/.github/workflows/reusable-sonarqube-scan.yml@efe7f9708acb0ab525649badcade6e3a6ef678b5 # main
+    uses: ./.github/workflows/reusable-sonarqube-scan.yml
     with:
       runner: ${{ inputs.runner }}
       working-directory: ${{ inputs.working-directory }}
