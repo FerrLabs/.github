@@ -72,6 +72,15 @@ jobs:
       SONAR_HOST: ${{ vars.SONAR_HOST_URL || 'https://sonar.ferrlabs.com' }}
       SONAR_PROJECT: ${{ inputs.project-key || github.event.repository.name }}
     steps:
+      - name: Require SONAR_TOKEN
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: |
+          if [ -z "$SONAR_TOKEN" ]; then
+            echo "::error::SONAR_TOKEN is empty: pass it from the calling workflow"
+            exit 1
+          fi
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           # Full history so SonarQube can attribute new-code and blame.
@@ -82,7 +91,7 @@ jobs:
       # to projectBaseDir) and the lcov's own SF: paths both resolve correctly.
       - name: Download coverage report
         if: inputs.coverage-artifact != ''
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         continue-on-error: true
         with:
           name: ${{ inputs.coverage-artifact }}
@@ -90,7 +99,7 @@ jobs:
 
       - name: Download coverage reports (multi-component)
         if: inputs.coverage-artifact-pattern != ''
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         continue-on-error: true
         with:
           pattern: ${{ inputs.coverage-artifact-pattern }}
@@ -110,7 +119,7 @@ jobs:
           sast-config: ${{ inputs.sast-config }}
 
       - name: SonarQube scan
-        uses: SonarSource/sonarqube-scan-action@ba9859eae8dd6bd29e412f25ddbbef3d032000f4 # v8
+        uses: SonarSource/sonarqube-scan-action@ba9859eae8dd6bd29e412f25ddbbef3d032000f4 # v8.2.2
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           SONAR_HOST_URL: ${{ env.SONAR_HOST }}
@@ -149,7 +158,7 @@ jobs:
 
       - name: Download coverage report
         if: inputs.coverage-artifact != ''
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         continue-on-error: true
         with:
           name: ${{ inputs.coverage-artifact }}
@@ -157,7 +166,7 @@ jobs:
 
       - name: Download coverage reports (multi-component)
         if: inputs.coverage-artifact-pattern != ''
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         continue-on-error: true
         with:
           pattern: ${{ inputs.coverage-artifact-pattern }}
@@ -190,7 +199,7 @@ jobs:
 
       - name: Scan the base
         if: steps.base.outputs.analyse == 'true'
-        uses: SonarSource/sonarqube-scan-action@ba9859eae8dd6bd29e412f25ddbbef3d032000f4 # v8
+        uses: SonarSource/sonarqube-scan-action@ba9859eae8dd6bd29e412f25ddbbef3d032000f4 # v8.2.2
         env:
           SONAR_TOKEN: ${{ steps.server.outputs.token }}
           SONAR_HOST_URL: ${{ env.SONAR_URL }}
@@ -214,7 +223,7 @@ jobs:
         run: git checkout --quiet --detach "$GITHUB_SHA"
 
       - name: Scan the pull request
-        uses: SonarSource/sonarqube-scan-action@ba9859eae8dd6bd29e412f25ddbbef3d032000f4 # v8
+        uses: SonarSource/sonarqube-scan-action@ba9859eae8dd6bd29e412f25ddbbef3d032000f4 # v8.2.2
         env:
           SONAR_TOKEN: ${{ steps.server.outputs.token }}
           SONAR_HOST_URL: ${{ env.SONAR_URL }}
@@ -237,5 +246,7 @@ jobs:
             --directory "$PROJECT_DIR" --baseline "$RUNNER_TEMP/sonar-baseline.json" "${coverage[@]}"
 
       - name: SonarQube server log
-        if: failure() && steps.server.outcome == 'failure'
-        run: tail -n 200 "$RUNNER_TEMP/sonarqube/sonarqube.log"
+        if: failure()
+        run: |
+          log="$RUNNER_TEMP/sonarqube/sonarqube.log"
+          if [ -f "$log" ]; then tail -n 200 "$log"; fi

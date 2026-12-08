@@ -14,7 +14,8 @@ SMALL_CHANGE_LINES = 20
 
 
 def introduced(current, baseline_keys):
-    return [item for item in current if item["key"] not in set(baseline_keys)]
+    known = set(baseline_keys)
+    return [item for item in current if item["key"] not in known]
 
 
 def failures(issues, measures, check_coverage):
