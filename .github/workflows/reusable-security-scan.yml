@@ -132,7 +132,7 @@ jobs:
             echo "::warning::gitleaks found potential secrets — see SARIF in Security tab. Set fail-on-secret: true to make this blocking."
           fi
       - name: Upload SARIF
-        if: always()
+        if: ${{ always() && !github.event.repository.private }}
         uses: github/codeql-action/upload-sarif@b96794f015dfd88f77b49b1c93e0fa7110f94c63 # v4
         with:
           sarif_file: gitleaks.sarif
@@ -187,7 +187,7 @@ jobs:
             exit $EXIT
           fi
       - name: Upload SARIF
-        if: always() && hashFiles('osv-results.sarif') != ''
+        if: ${{ always() && hashFiles('osv-results.sarif') != '' && !github.event.repository.private }}
         uses: github/codeql-action/upload-sarif@b96794f015dfd88f77b49b1c93e0fa7110f94c63 # v4
         with:
           sarif_file: osv-results.sarif
@@ -279,7 +279,7 @@ jobs:
           fi
           exit 0
       - name: Upload SARIF
-        if: always() && hashFiles('opengrep.sarif') != ''
+        if: ${{ always() && hashFiles('opengrep.sarif') != '' && !github.event.repository.private }}
         uses: github/codeql-action/upload-sarif@b96794f015dfd88f77b49b1c93e0fa7110f94c63 # v4
         with:
           sarif_file: opengrep.sarif
@@ -320,7 +320,7 @@ jobs:
             fi
           fi
       - name: Upload SARIF
-        if: always() && hashFiles('zizmor.sarif') != ''
+        if: ${{ always() && hashFiles('zizmor.sarif') != '' && !github.event.repository.private }}
         uses: github/codeql-action/upload-sarif@b96794f015dfd88f77b49b1c93e0fa7110f94c63 # v4
         with:
           sarif_file: zizmor.sarif
