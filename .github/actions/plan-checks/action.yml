@@ -1,0 +1,58 @@
+name: Plan checks
+description: >-
+  Decide which checks already passed on the same inputs and can be skipped. See docs/skip-unchanged.md.
+
+inputs:
+  checks:
+    description: 'JSON object: calling job id to {name, daily, remotes, artifacts}. Only name is required.'
+    required: true
+  s3-key:
+    description: 'garage S3 access key id (SCCACHE_S3_KEY secret)'
+    required: true
+  s3-secret:
+    description: 'garage S3 secret key (SCCACHE_S3_SECRET secret)'
+    required: true
+  carry-as:
+    description: 'Artifact that republishes the artifacts of the skipped checks. Name it so the consuming job downloads it with the others.'
+    required: false
+    default: 'sonar-coverage-carried'
+
+outputs:
+  skip:
+    description: 'JSON array of the job ids to skip'
+    value: ${{ steps.carry.outcome == 'failure' && '[]' || steps.plan.outputs.skip || '[]' }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      continue-on-error: true
+      with:
+        sparse-checkout: .github
+
+    - name: Plan
+      id: plan
+      continue-on-error: true
+      shell: bash
+      env:
+        CHECKS: ${{ inputs.checks }}
+        CARRIED_DIR: ${{ runner.temp }}/carried
+        GH_TOKEN: ${{ github.token }}
+        PASS_STORE_ENDPOINT: sccache-s3.github-runner.svc.cluster.local:3900
+        PASS_STORE_BUCKET: sccache
+        PASS_STORE_REGION: ferrlabs
+        PASS_STORE_KEY: ${{ inputs.s3-key }}
+        PASS_STORE_SECRET: ${{ inputs.s3-secret }}
+      run: timeout 180 python3 "$GITHUB_ACTION_PATH/../../../scripts/skip-unchanged/plan.py"
+
+    - name: Carry the artifacts of the skipped checks
+      id: carry
+      if: steps.plan.outputs.carried == 'true'
+      continue-on-error: true
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      with:
+        name: ${{ inputs.carry-as }}
+        path: ${{ runner.temp }}/carried
+        if-no-files-found: error
+        overwrite: true
+        retention-days: 1
