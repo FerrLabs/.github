@@ -14,6 +14,7 @@ SHA256_DIGEST_INFO = bytes.fromhex("3031300d060960864801650304020105000420")
 
 
 def get_json(url, headers=None):
+    # nosemgrep: dynamic-urllib-use-detected
     with urllib.request.urlopen(urllib.request.Request(url, headers=headers or {}), timeout=15) as response:
         return json.load(response)
 

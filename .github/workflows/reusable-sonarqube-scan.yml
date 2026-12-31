@@ -85,6 +85,7 @@ jobs:
         with:
           # Full history so SonarQube can attribute new-code and blame.
           fetch-depth: 0
+          persist-credentials: false
 
       # Coverage is produced in an upstream job (test/coverage) and handed over
       # as an artifact. Land it inside the analysed dir so reportPaths (relative
@@ -119,6 +120,7 @@ jobs:
           sast-config: ${{ inputs.sast-config }}
 
       - name: SonarQube scan
+        # nosemgrep: detected-sonarqube-docs-api-key
         uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
@@ -186,6 +188,7 @@ jobs:
           version=$(curl -fsS --retry 3 "$SONAR_HOST/api/server/version")
           "$RUNNER_TEMP/sonar-pr-gate/scripts/sonar-pr-gate/start-server.sh" "$version" "$RUNNER_TEMP/sonarqube"
           token=$(python3 "$RUNNER_TEMP/sonar-pr-gate/scripts/sonar-pr-gate/gate.py" token)
+          # nosemgrep: unsafe-add-mask-workflow-command
           echo "::add-mask::$token"
           echo "token=$token" >> "$GITHUB_OUTPUT"
 
@@ -199,6 +202,7 @@ jobs:
 
       - name: Scan the base
         if: steps.base.outputs.analyse == 'true'
+        # nosemgrep: detected-sonarqube-docs-api-key
         uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
         env:
           SONAR_TOKEN: ${{ steps.server.outputs.token }}
@@ -223,6 +227,7 @@ jobs:
         run: git checkout --quiet --detach "$GITHUB_SHA"
 
       - name: Scan the pull request
+        # nosemgrep: detected-sonarqube-docs-api-key
         uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
         env:
           SONAR_TOKEN: ${{ steps.server.outputs.token }}

@@ -26,7 +26,7 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
       - name: Astro check
-        run: pnpm exec astro check
+        run: pnpm exec astro check --minimumFailingSeverity warning
       - name: Lint
         run: pnpm lint
       - name: Build
@@ -54,8 +54,7 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
       - name: Check i18n parity (EN/FR)
-        run: pnpm run check:i18n
-        continue-on-error: true
+        run: pnpm run --if-present check:i18n
 
   lighthouse:
     name: Lighthouse CI
@@ -74,6 +73,16 @@ jobs:
       - name: Run Lighthouse
         run: |
           npm install -g @lhci/cli@0.14.x
-          lhci autorun --collect.staticDistDir=dist || true
+          CONFIG=""
+          for dir in .; do
+            for file in "$dir"/{.lighthouserc,lighthouserc}.{js,cjs,json,yml,yaml}; do
+              if [ -z "$CONFIG" ] && [ -f "$file" ]; then CONFIG="$file"; fi
+            done
+          done
+          if [ -z "$CONFIG" ]; then
+            CONFIG="$RUNNER_TEMP/lighthouserc.json"
+            echo '{"ci":{"assert":{"assertions":{"categories:accessibility":["error",{"minScore":0.9}],"categories:best-practices":["error",{"minScore":0.9}],"categories:seo":["error",{"minScore":0.9}]}}}}' > "$CONFIG"
+          fi
+          lhci autorun --config="$CONFIG" --collect.staticDistDir=dist
         env:
           LHCI_GITHUB_APP_TOKEN: ${{ secrets.LHCI_GITHUB_APP_TOKEN }}

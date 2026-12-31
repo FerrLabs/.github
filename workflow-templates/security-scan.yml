@@ -17,4 +17,3 @@ jobs:
   scan:
     name: Secrets + CVE
     uses: FerrLabs/.github/.github/workflows/reusable-security-scan.yml@2883414f68b4029d28d8700d2a51d070f7528111 # main
-    secrets: inherit

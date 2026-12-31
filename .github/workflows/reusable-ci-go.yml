@@ -54,9 +54,13 @@ on:
         type: boolean
         default: true
       fail-on-vulncheck:
-        description: 'Fail the workflow on govulncheck findings (often unfixable upstream)'
+        description: 'Fail the workflow on govulncheck findings. Accept one with no fixed version through vulncheck-ignore.'
         type: boolean
-        default: false
+        default: true
+      vulncheck-ignore:
+        description: 'Comma-separated GO- IDs to accept, for vulnerabilities with no fixed version (govulncheck has no ignore file)'
+        type: string
+        default: ''
       enable-build:
         type: boolean
         default: true
@@ -110,6 +114,8 @@ jobs:
       has_go: ${{ steps.check.outputs.has_go }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - id: check
         env:
           GO_VERSION_FILE: ${{ inputs.go-version-file }}
@@ -135,7 +141,9 @@ jobs:
         working-directory: ${{ inputs.working-directory }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version: ${{ inputs.go-version }}
           go-version-file: ${{ inputs.go-version == '' && format('{0}/{1}', inputs.working-directory, inputs.go-version-file) || '' }}
@@ -155,7 +163,7 @@ jobs:
           TEST_PATHS: ${{ inputs.test-paths }}
         run: go vet $TEST_PATHS
       - if: inputs.enable-lint
-        uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10
+        uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
           version: ${{ inputs.golangci-version }}
           working-directory: ${{ inputs.working-directory }}
@@ -175,7 +183,9 @@ jobs:
         working-directory: ${{ inputs.working-directory }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version: ${{ inputs.go-version }}
           go-version-file: ${{ inputs.go-version == '' && format('{0}/{1}', inputs.working-directory, inputs.go-version-file) || '' }}
@@ -200,7 +210,7 @@ jobs:
         if: inputs.enable-sonar && inputs.enable-coverage
         # Side output: losing the upload must not fail the gate that produced it.
         continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: sonar-coverage-${{ inputs.sonar-project-key || github.event.repository.name }}
           path: ${{ inputs.working-directory }}/coverage.out
@@ -214,7 +224,7 @@ jobs:
         if: inputs.coverage-upload-as != '' && inputs.enable-coverage
         # Side output: losing the upload must not fail the gate that produced it.
         continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: ${{ inputs.coverage-upload-as }}
           path: ${{ inputs.working-directory }}/coverage.out
@@ -236,7 +246,9 @@ jobs:
         working-directory: ${{ inputs.working-directory }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version: ${{ inputs.go-version }}
           go-version-file: ${{ inputs.go-version == '' && format('{0}/{1}', inputs.working-directory, inputs.go-version-file) || '' }}
@@ -245,18 +257,27 @@ jobs:
         env:
           TEST_PATHS: ${{ inputs.test-paths }}
           FAIL_ON_VULNCHECK: ${{ inputs.fail-on-vulncheck }}
+          VULNCHECK_IGNORE: ${{ inputs.vulncheck-ignore }}
+          GOVULNCHECK_VERSION: v1.11.0
         run: |
-          go install golang.org/x/vuln/cmd/govulncheck@latest
+          go install golang.org/x/vuln/cmd/govulncheck@$GOVULNCHECK_VERSION
           set +e
           govulncheck $TEST_PATHS
           EXIT=$?
           set -e
+          [ "$EXIT" = "3" ] || exit $EXIT
+          if [ -n "$VULNCHECK_IGNORE" ]; then
+            govulncheck -format json $TEST_PATHS > "$RUNNER_TEMP/govulncheck.json"
+            jq -r 'select(.finding.trace[0].function != null) | .finding.osv' "$RUNNER_TEMP/govulncheck.json" | sort -u > "$RUNNER_TEMP/found"
+            printf '%s\n' "$VULNCHECK_IGNORE" | tr ', ' '\n\n' | sort -u > "$RUNNER_TEMP/ignored"
+            left=$(comm -23 "$RUNNER_TEMP/found" "$RUNNER_TEMP/ignored")
+            [ -s "$RUNNER_TEMP/found" ] && [ -z "$left" ] && exit 0
+            echo "Not ignored: $left"
+          fi
           if [ "$FAIL_ON_VULNCHECK" = "true" ]; then
-            exit $EXIT
+            exit 3
           fi
-          if [ "$EXIT" != "0" ]; then
-            echo "::warning::govulncheck found vulnerabilities (non-blocking — set fail-on-vulncheck: true to act on them)"
-          fi
+          echo "::warning::govulncheck found vulnerabilities (fail-on-vulncheck is false)"
 
   build:
     name: Build
@@ -275,7 +296,9 @@ jobs:
         working-directory: ${{ inputs.working-directory }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version: ${{ inputs.go-version }}
           go-version-file: ${{ inputs.go-version == '' && format('{0}/{1}', inputs.working-directory, inputs.go-version-file) || '' }}

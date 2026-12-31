@@ -23,4 +23,3 @@ jobs:
   scan:
     name: Secrets + CVE + Actions
     uses: ./.github/workflows/reusable-security-scan.yml
-    secrets: inherit

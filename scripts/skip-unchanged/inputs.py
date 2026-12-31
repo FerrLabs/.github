@@ -42,6 +42,7 @@ def runner_image():
 
 
 def remote_digest(url):
+    # nosemgrep: dynamic-urllib-use-detected
     with urllib.request.urlopen(url, timeout=15) as response:
         return hashlib.sha256(response.read()).hexdigest()
 

@@ -23,11 +23,11 @@ inputs:
   opengrep-version:
     description: 'Pinned OpenGrep release version.'
     required: false
-    default: '1.9.0'
+    default: '2.2.0'
   opengrep-sha256:
-    description: 'SHA256 of the opengrep_manylinux_x86 asset for opengrep-version.'
+    description: 'SHA256 of the opengrep_linux_x86 asset for opengrep-version.'
     required: false
-    default: '57a5a7fcc2df876e02f606fd86841078ee6f15c7deb115a7929228c3eaa99273'
+    default: 'c5c4eaa125fb86348107e90faedee4fb8dfcd69b02eede3d035a7dd798e73a74'
   gitleaks-version:
     description: 'Pinned gitleaks release version (kept in sync with reusable-security-scan).'
     required: false
@@ -59,7 +59,7 @@ runs:
       run: |
         set -euo pipefail
         mkdir -p "$RUNNER_TEMP/sast-bin"
-        curl -fsSL "https://github.com/opengrep/opengrep/releases/download/v${OPENGREP_VERSION}/opengrep_manylinux_x86" \
+        curl -fsSL "https://github.com/opengrep/opengrep/releases/download/v${OPENGREP_VERSION}/opengrep_linux_x86" \
           -o "$RUNNER_TEMP/sast-bin/opengrep"
         echo "$OPENGREP_SHA256  $RUNNER_TEMP/sast-bin/opengrep" | sha256sum -c -
         curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
@@ -67,7 +67,6 @@ runs:
         echo "$GITLEAKS_SHA256  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum -c -
         tar -xz -C "$RUNNER_TEMP/sast-bin" -f "$RUNNER_TEMP/gitleaks.tar.gz" gitleaks
         chmod +x "$RUNNER_TEMP/sast-bin/opengrep" "$RUNNER_TEMP/sast-bin/gitleaks"
-        echo "$RUNNER_TEMP/sast-bin" >> "$GITHUB_PATH"
 
     - name: Run scanners + convert to Sonar generic issues
       id: convert
@@ -80,11 +79,17 @@ runs:
         # Report-only: the scanners never fail this action. Blocking gates stay
         # the caller's job (fail-on-* in reusable-security-scan / the quality gate).
         set +e
+        export PATH="$RUNNER_TEMP/sast-bin:$PATH"
         if [ -n "$SAST_CONFIG" ]; then
           RULES="$SAST_CONFIG"
         else
           git clone --depth 1 https://github.com/opengrep/opengrep-rules.git "$RUNNER_TEMP/opengrep-rules" \
             && RULES="$RUNNER_TEMP/opengrep-rules"
+          if [ -n "${RULES:-}" ]; then
+            rm -rf "$RULES/stats" "$RULES/yaml/semgrep"
+            find "$RULES" -mindepth 1 -name '.*' -prune -exec rm -rf {} +
+            find "$RULES" -type f \( -name '*.yml' -o -name '*.yaml' \) ! -exec grep -q '^rules:' {} \; -delete
+          fi
         fi
         if [ -n "${RULES:-}" ]; then
           opengrep scan --sarif-output=opengrep.sarif -f "$RULES" .

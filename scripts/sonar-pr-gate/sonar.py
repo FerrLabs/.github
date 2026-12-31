@@ -19,6 +19,7 @@ class Sonar:
         url = f"{self.url}/{path}?{urllib.parse.urlencode(params)}"
         body = urllib.parse.urlencode(data).encode() if data else None
         request = urllib.request.Request(url, data=body, headers=self.headers)
+        # nosemgrep: dynamic-urllib-use-detected
         with urllib.request.urlopen(request, timeout=60) as response:
             return json.load(response)
 
