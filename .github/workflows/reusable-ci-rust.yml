@@ -48,7 +48,7 @@ on:
         type: boolean
         default: true
       check-doc:
-        description: 'Run cargo doc --no-deps, so that rustdoc warnings fail'
+        description: 'Run cargo doc --no-deps in the Test job, so that rustdoc warnings fail'
         type: boolean
         default: true
       check-clippy:
@@ -203,7 +203,7 @@ jobs:
       CARGO_REGISTRIES_KELLNR_TOKEN: ${{ secrets.CARGO_REGISTRIES_KELLNR_TOKEN }}
       COVERAGE_IN_TEST: ${{ inputs.run-tests && inputs.enable-coverage && inputs.coverage-tool == 'llvm-cov' }}
     if: |
-      (inputs.check-fmt || inputs.check-clippy || inputs.check-doc || inputs.run-tests) && (
+      (inputs.check-fmt || inputs.check-clippy || inputs.run-tests) && (
         !inputs.skip-on-release-commit ||
         github.event_name != 'push' ||
         !startsWith(github.event.head_commit.message, 'chore(release):')
@@ -313,7 +313,7 @@ jobs:
           [ "$FAIL_ON_WARNINGS" = "true" ] || exit 0
           sed 's/\x1b\[[0-9;]*m//g' "$RUNNER_TEMP/clippy.log" > "$RUNNER_TEMP/clippy.txt"
           grep -E '^warning: ' "$RUNNER_TEMP/clippy.txt" > "$RUNNER_TEMP/clippy.found" || [ $? = 1 ]
-          grep -vE 'spurious network error|rejected by a future version' "$RUNNER_TEMP/clippy.found" > "$RUNNER_TEMP/clippy.hits" || [ $? = 1 ]
+          grep -vE 'spurious network error|rejected by a future version|generated [0-9]+ warnings?' "$RUNNER_TEMP/clippy.found" > "$RUNNER_TEMP/clippy.hits" || [ $? = 1 ]
           if [ -n "$WARNINGS_IGNORE" ]; then
             grep -vE -e "$WARNINGS_IGNORE" "$RUNNER_TEMP/clippy.hits" > "$RUNNER_TEMP/clippy.left" || [ $? = 1 ]
             mv "$RUNNER_TEMP/clippy.left" "$RUNNER_TEMP/clippy.hits"

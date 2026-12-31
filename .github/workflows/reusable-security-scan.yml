@@ -246,9 +246,10 @@ jobs:
           REF: ${{ inputs.ferrlabs-rules-ref }}
         run: |
           set -euo pipefail
-          # Downloaded into RUNNER_TEMP, not the workspace, so the rules file
-          # is not itself part of the tree being scanned.
-          DEST="$RUNNER_TEMP/ferrlabs-sast.yml"
+          # A relative path keeps the rule ids short enough to be excluded by
+          # name; the directory is left out of the scan.
+          mkdir -p opengrep-ferrlabs
+          DEST="opengrep-ferrlabs/sast.yml"
           URL="https://raw.githubusercontent.com/FerrLabs/.github/${REF}/sast/ferrlabs.yml"
           curl -fsSL --retry 3 --retry-all-errors "$URL" -o "$DEST"
           echo "path=$DEST" >> "$GITHUB_OUTPUT"
@@ -266,7 +267,7 @@ jobs:
             while IFS= read -r file; do
               dir=$(dirname "$file")
               EXTRA+=(--exclude-rule "${dir//\//.}.$name")
-            done < <(grep -rlE "^ *-? *id: *$name *$" opengrep-community 2>/dev/null)
+            done < <(grep -rlE "^ *-? *id: *$name *$" opengrep-community opengrep-ferrlabs 2>/dev/null)
           done
           if [ -n "$FERRLABS_RULES" ]; then
             EXTRA+=(-f "$FERRLABS_RULES")
@@ -275,6 +276,7 @@ jobs:
             --sarif-output=opengrep.sarif \
             --error \
             --exclude opengrep-community \
+            --exclude opengrep-ferrlabs \
             -f "$RULES_PATH" \
             "${EXTRA[@]}" \
             .
