@@ -12,7 +12,7 @@ jobs:
     if: github.event_name == 'pull_request'
     permissions:
       pull-requests: read
-    uses: FerrLabs/.github/.github/workflows/reusable-pr-title.yml@07161dd70bbe4e29afcb52015c65154751e133be # main
+    uses: FerrLabs/.github/.github/workflows/reusable-pr-title.yml@d0b7d4ef17173937f9334f890950793f295033e6 # main
 
   security:
     name: Secrets + CVE
