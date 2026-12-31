@@ -180,6 +180,10 @@ on:
         required: false
       CARGO_REGISTRIES_KELLNR_TOKEN:
         required: false
+      SCCACHE_S3_KEY:
+        required: false
+      SCCACHE_S3_SECRET:
+        required: false
 
 concurrency:
   group: reusable-ci-rust-${{ inputs.working-directory }}-${{ github.workflow }}-${{ github.ref }}

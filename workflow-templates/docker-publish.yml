@@ -14,15 +14,15 @@ permissions:
   packages: write
   id-token: write
   attestations: write
+  security-events: write
 
 jobs:
   build:
     name: Build, scan, sign, publish
-    uses: FerrLabs/.github/.github/workflows/reusable-docker-build.yml@2883414f68b4029d28d8700d2a51d070f7528111 # main
+    uses: FerrLabs/.github/.github/workflows/reusable-docker-build.yml@d0b7d4ef17173937f9334f890950793f295033e6 # main
     with:
       image-name: ghcr.io/ferrlabs/${{ github.event.repository.name }}
       tag: ${{ inputs.tag || github.ref_name }}
       context: .
       dockerfile: Dockerfile
       platforms: linux/amd64,linux/arm64
-    secrets: inherit

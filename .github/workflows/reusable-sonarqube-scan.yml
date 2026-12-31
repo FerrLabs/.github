@@ -114,7 +114,7 @@ jobs:
       - name: SAST → SonarQube external issues
         id: sast
         if: inputs.sast
-        uses: FerrLabs/.github/.github/actions/sast-external-issues@2883414f68b4029d28d8700d2a51d070f7528111 # main
+        uses: FerrLabs/.github/.github/actions/sast-external-issues@d0b7d4ef17173937f9334f890950793f295033e6 # main
         with:
           working-directory: ${{ inputs.working-directory }}
           sast-config: ${{ inputs.sast-config }}
