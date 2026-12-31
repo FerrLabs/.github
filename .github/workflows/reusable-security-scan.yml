@@ -274,6 +274,7 @@ jobs:
           opengrep scan \
             --sarif-output=opengrep.sarif \
             --error \
+            --exclude opengrep-community \
             -f "$RULES_PATH" \
             "${EXTRA[@]}" \
             .
