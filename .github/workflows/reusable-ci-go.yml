@@ -54,7 +54,7 @@ on:
         type: boolean
         default: true
       fail-on-vulncheck:
-        description: 'Fail the workflow on govulncheck findings (often unfixable upstream)'
+        description: 'Fail the workflow on govulncheck findings. Accept one with no fixed version through vulncheck-ignore.'
         type: boolean
         default: true
       vulncheck-ignore:
@@ -258,8 +258,9 @@ jobs:
           TEST_PATHS: ${{ inputs.test-paths }}
           FAIL_ON_VULNCHECK: ${{ inputs.fail-on-vulncheck }}
           VULNCHECK_IGNORE: ${{ inputs.vulncheck-ignore }}
+          GOVULNCHECK_VERSION: v1.11.0
         run: |
-          go install golang.org/x/vuln/cmd/govulncheck@latest
+          go install golang.org/x/vuln/cmd/govulncheck@$GOVULNCHECK_VERSION
           set +e
           govulncheck $TEST_PATHS
           EXIT=$?

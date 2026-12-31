@@ -123,7 +123,7 @@ def main():
     report = summary(arguments.directory, issues, hotspots, measures, problems)
     print(report)
     if step_summary := os.environ.get("GITHUB_STEP_SUMMARY"):
-        with open(step_summary, "a", encoding="utf-8") as handle:
+        with open(step_summary, "a") as handle:
             handle.write(report)
     return 1 if problems else 0
 

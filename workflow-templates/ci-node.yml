@@ -53,8 +53,8 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
       - name: knip (dead code, unused exports & deps)
-        run: pnpm dlx knip --reporter compact --treat-config-hints-as-errors
+        run: pnpm dlx knip@6.59.0 --reporter compact --treat-config-hints-as-errors
       - name: madge (circular imports)
-        run: pnpm dlx madge --circular --extensions ts,tsx,js,jsx src
+        run: pnpm dlx madge@8.0.0 --circular --extensions ts,tsx,js,jsx src
       - name: pnpm audit (high+ only)
         run: pnpm audit --prod --audit-level=high

@@ -13,6 +13,11 @@ on:
         type: string
         required: false
         default: ''
+      sast-exclude-rules:
+        description: 'Comma-separated OpenGrep rule ids to skip, by their short name'
+        type: string
+        required: false
+        default: ''
       ferrlabs-rules:
         description: 'Also scan with the FerrLabs ruleset (sast/ferrlabs.yml in FerrLabs/.github), on top of whatever sast-config resolves to. Rules encode recurring defects found in our own code, so this is on by default.'
         type: boolean
@@ -147,45 +152,29 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - name: Detect Go module
-        id: detect
-        run: |
-          if [ -f go.mod ] || find . -name go.mod -not -path './.git/*' -not -path './node_modules/*' | grep -q .; then
-            echo "has_go=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "has_go=false" >> "$GITHUB_OUTPUT"
-          fi
       - name: Install osv-scanner
-        if: steps.detect.outputs.has_go == 'false'
         run: |
-          VERSION=2.0.2
+          VERSION=2.8.1
           mkdir -p "$RUNNER_TEMP/bin"
           curl -fsSL "https://github.com/google/osv-scanner/releases/download/v${VERSION}/osv-scanner_linux_amd64" \
             -o "$RUNNER_TEMP/bin/osv-scanner"
-          echo "3abcfd7126c453a00421487e721b296e0cb68085bd431d6cef60872774170fc8  $RUNNER_TEMP/bin/osv-scanner" | sha256sum -c -
+          echo "57f5f728d1d2e5fe74c38e9e900d3ce707316b206360cfc3a798eb997d183b1f  $RUNNER_TEMP/bin/osv-scanner" | sha256sum -c -
           chmod +x "$RUNNER_TEMP/bin/osv-scanner"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/bin/osv-scanner" --version
-      - name: Skip osv-scanner on Go repos
-        if: steps.detect.outputs.has_go == 'true'
-        run: |
-          echo "Go module detected — osv-scanner is skipped on Go repos because the released binary"
-          echo "(built with Go 1.24) cannot parse newer go.mod files (1.25+) reliably."
-          echo "Go vulnerability scanning is delegated to govulncheck in the ci-go workflow template."
-          echo '{"runs":[{"tool":{"driver":{"name":"osv-scanner","informationUri":"https://osv.dev"}},"results":[]}],"$schema":"https://json.schemastore.org/sarif-2.1.0.json","version":"2.1.0"}' > osv-results.sarif
       - name: Run osv-scanner
-        if: steps.detect.outputs.has_go == 'false'
         env:
           OSV_SCAN_ARGS: ${{ inputs.osv-scan-args }}
           FAIL_ON_CVE: ${{ inputs.fail-on-cve }}
         run: |
           set +e
           osv-scanner scan source \
-            --output=osv-results.sarif --format=sarif \
+            --output-file=osv-results.sarif --format=sarif \
+            --x-disable-plugins=go/gomod \
             $OSV_SCAN_ARGS 2>&1 | tee "$RUNNER_TEMP/osv.log"
           EXIT=${PIPESTATUS[0]}
           set -e
-          if grep -q 'Error during extraction' "$RUNNER_TEMP/osv.log"; then
+          if grep -qE 'could not extract|Error during extraction' "$RUNNER_TEMP/osv.log"; then
             echo "::error::osv-scanner could not read a lockfile"
             exit 1
           fi
@@ -194,7 +183,7 @@ jobs:
             1) ;;
             *) echo "::error::osv-scanner could not run (exit $EXIT)"; exit "$EXIT" ;;
           esac
-          osv-scanner scan source $OSV_SCAN_ARGS || true
+          osv-scanner scan source --x-disable-plugins=go/gomod $OSV_SCAN_ARGS || true
           if [ "$FAIL_ON_CVE" = "true" ]; then
             exit 1
           fi
@@ -217,11 +206,11 @@ jobs:
           persist-credentials: false
       - name: Install OpenGrep
         run: |
-          VERSION=1.9.0
+          VERSION=2.2.0
           mkdir -p "$RUNNER_TEMP/bin"
-          curl -fsSL "https://github.com/opengrep/opengrep/releases/download/v${VERSION}/opengrep_manylinux_x86" \
+          curl -fsSL "https://github.com/opengrep/opengrep/releases/download/v${VERSION}/opengrep_linux_x86" \
             -o "$RUNNER_TEMP/bin/opengrep"
-          echo "57a5a7fcc2df876e02f606fd86841078ee6f15c7deb115a7929228c3eaa99273  $RUNNER_TEMP/bin/opengrep" | sha256sum -c -
+          echo "c5c4eaa125fb86348107e90faedee4fb8dfcd69b02eede3d035a7dd798e73a74  $RUNNER_TEMP/bin/opengrep" | sha256sum -c -
           chmod +x "$RUNNER_TEMP/bin/opengrep"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/bin/opengrep" --version
@@ -237,15 +226,19 @@ jobs:
           fi
           # OpenGrep bundles no rules; the Semgrep registry `auto` shorthand is
           # not reliably available on the fork, so we ship the community set.
-          DEST="$RUNNER_TEMP/opengrep-rules"
-          mkdir -p "$DEST"
+          SOURCE="$RUNNER_TEMP/opengrep-rules"
+          mkdir -p "$SOURCE" opengrep-community
           TARBALL="$RUNNER_TEMP/opengrep-rules.tar.gz"
           curl -fsSL --retry 3 --retry-all-errors -o "$TARBALL" https://codeload.github.com/opengrep/opengrep-rules/tar.gz/f1d2b562b414783763fd02a6ed2736eaed622efa
-          tar -xzf "$TARBALL" -C "$DEST" --strip-components=1
-          rm -rf "$DEST/stats" "$DEST/yaml/semgrep"
-          find "$DEST" -mindepth 1 -name '.*' -prune -exec rm -rf {} +
-          find "$DEST" -type f \( -name '*.yml' -o -name '*.yaml' \) ! -exec grep -q '^rules:' {} \; -delete
-          echo "path=$DEST" >> "$GITHUB_OUTPUT"
+          tar -xzf "$TARBALL" -C "$SOURCE" --strip-components=1
+          DEST="$PWD/opengrep-community"
+          (
+            cd "$SOURCE"
+            grep -rlE "^ +category: *['\"]?security" --include='*.yml' --include='*.yaml' . \
+              | grep -vE '/\.|\.test\.' \
+              | xargs -I{} cp --parents {} "$DEST"
+          )
+          echo "path=opengrep-community" >> "$GITHUB_OUTPUT"
       - name: Fetch the FerrLabs ruleset
         id: ferrlabs-rules
         if: ${{ inputs.ferrlabs-rules }}
@@ -264,14 +257,21 @@ jobs:
         env:
           FERRLABS_RULES: ${{ steps.ferrlabs-rules.outputs.path }}
           RULES_PATH: ${{ steps.rules.outputs.path }}
+          EXCLUDE_RULES: ${{ inputs.sast-exclude-rules }}
         run: |
           set +e
           EXTRA=()
+          for name in package-dependencies-check ${EXCLUDE_RULES//,/ }; do
+            EXTRA+=(--exclude-rule "$name")
+            while IFS= read -r file; do
+              dir=$(dirname "$file")
+              EXTRA+=(--exclude-rule "${dir//\//.}.$name")
+            done < <(grep -rlE "^ *-? *id: *$name *$" opengrep-community 2>/dev/null)
+          done
           if [ -n "$FERRLABS_RULES" ]; then
             EXTRA+=(-f "$FERRLABS_RULES")
           fi
           opengrep scan \
-            --no-rewrite-rule-ids \
             --sarif-output=opengrep.sarif \
             --error \
             -f "$RULES_PATH" \

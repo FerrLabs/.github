@@ -15,6 +15,10 @@ on:
         description: 'Override the runner label. Empty (default) auto-selects by repo visibility: private repos use the self-hosted ferrlabs-k8s pool, public repos use ubuntu-latest.'
         type: string
         default: ''
+      fail-on-warnings:
+        description: 'Fail on any cargo deny advisories warning, not only on unused ignores'
+        type: boolean
+        default: true
       issue-title:
         description: 'Title of the issue opened or updated while the check fails'
         type: string
@@ -59,6 +63,7 @@ jobs:
         env:
           DIRECTORIES: ${{ inputs.directories }}
           DENY_FLAGS: ${{ inputs.deny-flags }}
+          DENY_LINTS: ${{ inputs.fail-on-warnings && 'warnings' || 'advisory-not-detected' }}
         run: |
           status=0
           : > "$RUNNER_TEMP/deny-report.txt"
@@ -72,7 +77,7 @@ jobs:
                 sleep $((attempt * 15))
               done
             ) || { echo "could not fetch the advisory database for $dir" >> "$RUNNER_TEMP/deny-report.txt"; status=1; echo "::endgroup::"; continue; }
-            if ! (cd "$dir" && cargo deny --color never $DENY_FLAGS check -D warnings advisories) 2> "$RUNNER_TEMP/deny-out.txt"; then
+            if ! (cd "$dir" && cargo deny --color never $DENY_FLAGS check -D "$DENY_LINTS" advisories) 2> "$RUNNER_TEMP/deny-out.txt"; then
               status=1
               echo "$dir" >> "$RUNNER_TEMP/deny-report.txt"
               grep -E '^(error|warning)\[|ID:|id = "RUSTSEC' "$RUNNER_TEMP/deny-out.txt" | cut -c1-160 >> "$RUNNER_TEMP/deny-report.txt" || true

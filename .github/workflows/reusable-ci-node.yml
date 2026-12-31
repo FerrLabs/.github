@@ -75,6 +75,10 @@ on:
         description: 'Fail on warnings reported by the lint and build scripts (ESLint, Stylelint, Biome and oxlint summaries; Angular, Vite and Rollup build warnings) and on knip configuration hints'
         type: boolean
         default: true
+      warnings-ignore:
+        description: 'Extended regex: warning lines of the lint and build output that match it are accepted. Lint warnings are detected on the summary line, so prefer the tool disable directive for them.'
+        type: string
+        default: ''
       enable-typecheck:
         type: boolean
         default: true
@@ -198,11 +202,21 @@ jobs:
           SCRIPT_RUNNER: ${{ inputs.script-runner }}
           LINT_SCRIPT: ${{ inputs.lint-script }}
           FAIL_ON_WARNINGS: ${{ inputs.fail-on-warnings }}
+          WARNINGS_IGNORE: ${{ inputs.warnings-ignore }}
         run: |
           set -o pipefail
           $SCRIPT_RUNNER $LINT_SCRIPT 2>&1 | tee "$RUNNER_TEMP/lint.log"
-          if [ "$FAIL_ON_WARNINGS" = "true" ] && sed 's/\x1b\[[0-9;]*m//g' "$RUNNER_TEMP/lint.log" | grep -qE '\(0 errors?, [1-9][0-9]* warnings?\)|Found [1-9][0-9]* warnings?( and [0-9]+ errors?)?\.'; then
-            echo "::error::The lint reported warnings. Fix them, or set fail-on-warnings: false."
+          [ "$FAIL_ON_WARNINGS" = "true" ] || exit 0
+          sed 's/\x1b\[[0-9;]*m//g' "$RUNNER_TEMP/lint.log" > "$RUNNER_TEMP/lint.txt"
+          grep -E '\(0 errors?, [1-9][0-9]* warnings?\)|Found [1-9][0-9]* warnings?( and [0-9]+ errors?)?\.' "$RUNNER_TEMP/lint.txt" > "$RUNNER_TEMP/lint.found" || [ $? = 1 ]
+          cp "$RUNNER_TEMP/lint.found" "$RUNNER_TEMP/lint.hits"
+          if [ -n "$WARNINGS_IGNORE" ]; then
+            grep -vE -e "$WARNINGS_IGNORE" "$RUNNER_TEMP/lint.hits" > "$RUNNER_TEMP/lint.left" || [ $? = 1 ]
+            mv "$RUNNER_TEMP/lint.left" "$RUNNER_TEMP/lint.hits"
+          fi
+          if [ -s "$RUNNER_TEMP/lint.hits" ]; then
+            cat "$RUNNER_TEMP/lint.hits"
+            echo "::error::The lint reported warnings. Fix them, list an unfixable one in warnings-ignore, or set fail-on-warnings: false."
             exit 1
           fi
       - name: Test
@@ -266,11 +280,21 @@ jobs:
           SCRIPT_RUNNER: ${{ inputs.script-runner }}
           BUILD_SCRIPT: ${{ inputs.build-script }}
           FAIL_ON_WARNINGS: ${{ inputs.fail-on-warnings }}
+          WARNINGS_IGNORE: ${{ inputs.warnings-ignore }}
         run: |
           set -o pipefail
           $SCRIPT_RUNNER $BUILD_SCRIPT 2>&1 | tee "$RUNNER_TEMP/build.log"
-          if [ "$FAIL_ON_WARNINGS" = "true" ] && sed 's/\x1b\[[0-9;]*m//g' "$RUNNER_TEMP/build.log" | grep -qE '▲ \[WARNING\]|(^|: )\(!\) |\[WARN\]'; then
-            echo "::error::The build reported warnings. Fix them, or set fail-on-warnings: false."
+          [ "$FAIL_ON_WARNINGS" = "true" ] || exit 0
+          sed 's/\x1b\[[0-9;]*m//g' "$RUNNER_TEMP/build.log" > "$RUNNER_TEMP/build.txt"
+          grep -E '▲ \[WARNING\]|(^|: )\(!\) |[0-9]{2}:[0-9]{2}:[0-9]{2} \[WARN\]|(^|: )\[[A-Z][A-Z_]{3,}\] ' "$RUNNER_TEMP/build.txt" > "$RUNNER_TEMP/build.found" || [ $? = 1 ]
+          grep -vE '(^|: )\[(WARN|INFO|DEBUG|ERROR|PLUGIN_TIMINGS)\] ' "$RUNNER_TEMP/build.found" > "$RUNNER_TEMP/build.hits" || [ $? = 1 ]
+          if [ -n "$WARNINGS_IGNORE" ]; then
+            grep -vE -e "$WARNINGS_IGNORE" "$RUNNER_TEMP/build.hits" > "$RUNNER_TEMP/build.left" || [ $? = 1 ]
+            mv "$RUNNER_TEMP/build.left" "$RUNNER_TEMP/build.hits"
+          fi
+          if [ -s "$RUNNER_TEMP/build.hits" ]; then
+            cat "$RUNNER_TEMP/build.hits"
+            echo "::error::The build reported warnings. Fix them, list an unfixable one in warnings-ignore, or set fail-on-warnings: false."
             exit 1
           fi
 
@@ -307,19 +331,21 @@ jobs:
         env:
           PKG_MANAGER: ${{ inputs.package-manager }}
           FAIL_ON_WARNINGS: ${{ inputs.fail-on-warnings }}
+          KNIP_VERSION: '6.59.0'
         run: |
           if [ "$PKG_MANAGER" = "npm" ]; then DLX="npx --yes"; else DLX="$PKG_MANAGER dlx"; fi
           HINTS=""
           if [ "$FAIL_ON_WARNINGS" = "true" ]; then HINTS="--treat-config-hints-as-errors"; fi
-          $DLX knip --reporter compact $HINTS
+          $DLX "knip@$KNIP_VERSION" --reporter compact $HINTS
       - name: madge (circular imports)
         if: inputs.enable-madge
         env:
           PKG_MANAGER: ${{ inputs.package-manager }}
           MADGE_PATHS: ${{ inputs.madge-paths }}
+          MADGE_VERSION: '8.0.0'
         run: |
           if [ "$PKG_MANAGER" = "npm" ]; then DLX="npx --yes"; else DLX="$PKG_MANAGER dlx"; fi
-          $DLX madge --circular --extensions ts,tsx,js,jsx $MADGE_PATHS
+          $DLX "madge@$MADGE_VERSION" --circular --extensions ts,tsx,js,jsx $MADGE_PATHS
       - name: audit
         if: inputs.enable-audit
         env:

@@ -47,6 +47,10 @@ on:
         description: 'Run `cargo fmt --check`'
         type: boolean
         default: true
+      check-doc:
+        description: 'Run cargo doc --no-deps, so that rustdoc warnings fail'
+        type: boolean
+        default: true
       check-clippy:
         description: 'Run cargo clippy'
         type: boolean
@@ -76,7 +80,7 @@ on:
         type: boolean
         default: false
       fail-on-audit:
-        description: 'Fail the workflow on cargo audit advisories (often unfixable upstream)'
+        description: 'Fail the workflow on cargo audit advisories. Accept one with no fix through audit-ignore or .cargo/audit.toml.'
         type: boolean
         default: true
       fail-on-machete:
@@ -87,6 +91,10 @@ on:
         description: 'Fail on any compiler, rustdoc, clippy or cargo deny warning. Sets CARGO_BUILD_WARNINGS=deny (Cargo 1.97 or later), which keeps the rustflags of .cargo/config.toml, and passes `-D warnings` to cargo deny. A duplicate crate or an unused licence allowance then fails: fix it, or name it in deny.toml.'
         type: boolean
         default: true
+      warnings-ignore:
+        description: 'Extended regex: warnings from Cargo itself (manifest, config, build script) that match it are accepted'
+        type: string
+        default: ''
       audit-ignore:
         description: 'Comma-separated RUSTSEC IDs to ignore (e.g. RUSTSEC-2023-0071)'
         type: string
@@ -195,7 +203,7 @@ jobs:
       CARGO_REGISTRIES_KELLNR_TOKEN: ${{ secrets.CARGO_REGISTRIES_KELLNR_TOKEN }}
       COVERAGE_IN_TEST: ${{ inputs.run-tests && inputs.enable-coverage && inputs.coverage-tool == 'llvm-cov' }}
     if: |
-      (inputs.check-fmt || inputs.check-clippy || inputs.run-tests) && (
+      (inputs.check-fmt || inputs.check-clippy || inputs.check-doc || inputs.run-tests) && (
         !inputs.skip-on-release-commit ||
         github.event_name != 'push' ||
         !startsWith(github.event.head_commit.message, 'chore(release):')
@@ -297,7 +305,34 @@ jobs:
           FERRFLOW_HMAC_SECRET: ${{ secrets.FERRFLOW_HMAC_SECRET }}
           CARGO_FLAGS: ${{ inputs.cargo-flags }}
           CLIPPY_ARGS: ${{ inputs.clippy-args }}
-        run: cargo clippy --locked $CARGO_FLAGS -- $CLIPPY_ARGS
+          FAIL_ON_WARNINGS: ${{ inputs.fail-on-warnings }}
+          WARNINGS_IGNORE: ${{ inputs.warnings-ignore }}
+        run: |
+          set -o pipefail
+          cargo clippy --locked $CARGO_FLAGS -- $CLIPPY_ARGS 2>&1 | tee "$RUNNER_TEMP/clippy.log"
+          [ "$FAIL_ON_WARNINGS" = "true" ] || exit 0
+          sed 's/\x1b\[[0-9;]*m//g' "$RUNNER_TEMP/clippy.log" > "$RUNNER_TEMP/clippy.txt"
+          grep -E '^warning: ' "$RUNNER_TEMP/clippy.txt" > "$RUNNER_TEMP/clippy.found" || [ $? = 1 ]
+          grep -vE 'spurious network error|rejected by a future version' "$RUNNER_TEMP/clippy.found" > "$RUNNER_TEMP/clippy.hits" || [ $? = 1 ]
+          if [ -n "$WARNINGS_IGNORE" ]; then
+            grep -vE -e "$WARNINGS_IGNORE" "$RUNNER_TEMP/clippy.hits" > "$RUNNER_TEMP/clippy.left" || [ $? = 1 ]
+            mv "$RUNNER_TEMP/clippy.left" "$RUNNER_TEMP/clippy.hits"
+          fi
+          if [ -s "$RUNNER_TEMP/clippy.hits" ]; then
+            cat "$RUNNER_TEMP/clippy.hits"
+            echo "::error::Cargo reported warnings. Fix them, list an unfixable one in warnings-ignore, or set fail-on-warnings: false."
+            exit 1
+          fi
+      - name: Docs
+        if: inputs.check-doc
+        env:
+          FERRFLOW_HMAC_SECRET: ${{ secrets.FERRFLOW_HMAC_SECRET }}
+          CARGO_FLAGS: ${{ inputs.cargo-flags }}
+        run: |
+          FLAGS=${CARGO_FLAGS//--all-targets/}
+          FLAGS=${FLAGS//--benches/}
+          FLAGS=${FLAGS//--tests/}
+          cargo doc --locked --no-deps $FLAGS
       - name: Tests
         if: inputs.run-tests && env.COVERAGE_IN_TEST != 'true'
         env:
