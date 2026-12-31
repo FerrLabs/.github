@@ -283,6 +283,10 @@ jobs:
           EXIT=$?
           set -e
           echo "opengrep exit: $EXIT"
+          if [ -s opengrep.sarif ]; then
+            jq '.runs[].results |= map(select((.suppressions // []) == []))' opengrep.sarif > "$RUNNER_TEMP/opengrep.sarif"
+            mv "$RUNNER_TEMP/opengrep.sarif" opengrep.sarif
+          fi
           # opengrep/semgrep: 0 = clean, 1 = findings, >=2 = internal error.
           if [ "$EXIT" = "1" ] && [ "${{ inputs.fail-on-sast }}" != "true" ]; then
             echo "::warning::OpenGrep found SAST issues (fail-on-sast is false)"
