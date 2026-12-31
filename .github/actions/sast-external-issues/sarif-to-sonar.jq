@@ -34,6 +34,7 @@ def relpath(u):
 | ( [ $runs[]
       | (.tool.driver.name // "sast") as $e
       | .results[]?
+      | select((.suppressions // []) == [])
       | { engine: $e, rid: ($e + ":" + (.ruleId // "unknown")), res: . } ] ) as $results
 
 | {
