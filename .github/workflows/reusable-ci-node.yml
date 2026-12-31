@@ -71,6 +71,10 @@ on:
         description: 'Script name for build'
         type: string
         default: 'build'
+      fail-on-warnings:
+        description: 'Fail on warnings reported by the lint and build scripts (ESLint, Stylelint, Biome and oxlint summaries; Angular, Vite and Rollup build warnings) and on knip configuration hints'
+        type: boolean
+        default: true
       enable-typecheck:
         type: boolean
         default: true
@@ -163,11 +167,13 @@ jobs:
         working-directory: ${{ inputs.working-directory }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - if: inputs.package-manager == 'pnpm'
-        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
+        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
         with:
           version: ${{ inputs.pnpm-version }}
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: ${{ inputs.node-version }}
           cache: ${{ inputs.cache && inputs.package-manager || '' }}
@@ -191,7 +197,14 @@ jobs:
         env:
           SCRIPT_RUNNER: ${{ inputs.script-runner }}
           LINT_SCRIPT: ${{ inputs.lint-script }}
-        run: $SCRIPT_RUNNER $LINT_SCRIPT
+          FAIL_ON_WARNINGS: ${{ inputs.fail-on-warnings }}
+        run: |
+          set -o pipefail
+          $SCRIPT_RUNNER $LINT_SCRIPT 2>&1 | tee "$RUNNER_TEMP/lint.log"
+          if [ "$FAIL_ON_WARNINGS" = "true" ] && sed 's/\x1b\[[0-9;]*m//g' "$RUNNER_TEMP/lint.log" | grep -qE '\(0 errors?, [1-9][0-9]* warnings?\)|Found [1-9][0-9]* warnings?( and [0-9]+ errors?)?\.'; then
+            echo "::error::The lint reported warnings. Fix them, or set fail-on-warnings: false."
+            exit 1
+          fi
       - name: Test
         if: inputs.enable-test
         env:
@@ -209,7 +222,7 @@ jobs:
         if: inputs.enable-sonar && inputs.enable-test
         # Side output: losing the upload must not fail the gate that produced it.
         continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: sonar-coverage-${{ inputs.sonar-project-key || github.event.repository.name }}
           path: ${{ inputs.working-directory }}/${{ inputs.sonar-lcov-path }}
@@ -241,7 +254,7 @@ jobs:
         if: inputs.coverage-upload-as != '' && inputs.enable-test
         # Side output: losing the upload must not fail the gate that produced it.
         continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: ${{ inputs.coverage-upload-as }}
           path: ${{ runner.temp }}/sonarcov/${{ inputs.coverage-upload-as }}.lcov
@@ -252,7 +265,14 @@ jobs:
         env:
           SCRIPT_RUNNER: ${{ inputs.script-runner }}
           BUILD_SCRIPT: ${{ inputs.build-script }}
-        run: $SCRIPT_RUNNER $BUILD_SCRIPT
+          FAIL_ON_WARNINGS: ${{ inputs.fail-on-warnings }}
+        run: |
+          set -o pipefail
+          $SCRIPT_RUNNER $BUILD_SCRIPT 2>&1 | tee "$RUNNER_TEMP/build.log"
+          if [ "$FAIL_ON_WARNINGS" = "true" ] && sed 's/\x1b\[[0-9;]*m//g' "$RUNNER_TEMP/build.log" | grep -qE '▲ \[WARNING\]|(^|: )\(!\) |\[WARN\]'; then
+            echo "::error::The build reported warnings. Fix them, or set fail-on-warnings: false."
+            exit 1
+          fi
 
   quality:
     name: Quality (knip, madge, audit)
@@ -263,11 +283,13 @@ jobs:
         working-directory: ${{ inputs.working-directory }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - if: inputs.package-manager == 'pnpm'
-        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
+        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
         with:
           version: ${{ inputs.pnpm-version }}
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: ${{ inputs.node-version }}
           cache: ${{ inputs.cache && inputs.package-manager || '' }}
@@ -284,35 +306,42 @@ jobs:
         if: inputs.enable-knip
         env:
           PKG_MANAGER: ${{ inputs.package-manager }}
-        run: $PKG_MANAGER dlx knip --reporter compact
-        continue-on-error: true
+          FAIL_ON_WARNINGS: ${{ inputs.fail-on-warnings }}
+        run: |
+          if [ "$PKG_MANAGER" = "npm" ]; then DLX="npx --yes"; else DLX="$PKG_MANAGER dlx"; fi
+          HINTS=""
+          if [ "$FAIL_ON_WARNINGS" = "true" ]; then HINTS="--treat-config-hints-as-errors"; fi
+          $DLX knip --reporter compact $HINTS
       - name: madge (circular imports)
         if: inputs.enable-madge
         env:
           PKG_MANAGER: ${{ inputs.package-manager }}
           MADGE_PATHS: ${{ inputs.madge-paths }}
-        run: $PKG_MANAGER dlx madge --circular --extensions ts,tsx,js,jsx $MADGE_PATHS
-        continue-on-error: true
+        run: |
+          if [ "$PKG_MANAGER" = "npm" ]; then DLX="npx --yes"; else DLX="$PKG_MANAGER dlx"; fi
+          $DLX madge --circular --extensions ts,tsx,js,jsx $MADGE_PATHS
       - name: audit
         if: inputs.enable-audit
         env:
           PKG_MANAGER: ${{ inputs.package-manager }}
           AUDIT_LEVEL: ${{ inputs.audit-level }}
         run: |
-          set +e
-          OUT=$("$PKG_MANAGER" audit --prod --audit-level="$AUDIT_LEVEL" 2>&1)
-          EXIT=$?
-          set -e
-          printf '%s\n' "$OUT"
-          if [ "$EXIT" -ne 0 ] && printf '%s' "$OUT" | grep -qE 'responded with 410|endpoint is being retired'; then
-            echo "::warning title=Dependency audit skipped::The npm registry retired the legacy audit endpoints on 2026-07-15, and pnpm only queries the replacement bulk advisory endpoint from v11 onwards. This step cannot gate anything until this repo moves to pnpm 11, so it is reporting a warning instead of failing. Dependency CVEs are still surfaced (advisory-only) by osv-scanner in the security-scan workflow. See https://github.com/pnpm/pnpm/issues/11265"
-            exit 0
-          fi
-          if [ "$EXIT" -ne 0 ] && printf '%s' "$OUT" | grep -q 'security/advisories/bulk'; then
-            echo "::warning title=Dependency audit skipped::The npm bulk advisory endpoint failed (service error, not a vulnerability report), so this run could not gate on the audit. Dependency CVEs are still surfaced (advisory-only) by osv-scanner in the security-scan workflow."
-            exit 0
-          fi
-          exit $EXIT
+          for attempt in 1 2 3; do
+            set +e
+            OUT=$("$PKG_MANAGER" audit --prod --audit-level="$AUDIT_LEVEL" 2>&1)
+            EXIT=$?
+            set -e
+            printf '%s\n' "$OUT"
+            [ "$EXIT" -eq 0 ] && exit 0
+            if printf '%s' "$OUT" | grep -qE 'responded with 410|endpoint is being retired'; then
+              echo "::error title=Dependency audit could not run::The npm registry retired the audit endpoint this pnpm queries. Move to pnpm 11 or later. See https://github.com/pnpm/pnpm/issues/11265"
+              exit 1
+            fi
+            printf '%s' "$OUT" | grep -q 'security/advisories/bulk' || exit "$EXIT"
+            [ "$attempt" -lt 3 ] && sleep $((attempt * 15))
+          done
+          echo "::error title=Dependency audit could not run::The npm bulk advisory endpoint failed 3 times."
+          exit 1
 
   sonarqube:
     name: SonarQube

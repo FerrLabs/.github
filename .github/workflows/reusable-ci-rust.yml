@@ -66,7 +66,7 @@ on:
       deny-fail-on-unused-ignores:
         description: 'Fail cargo deny when an advisories ignore in deny.toml no longer matches any crate (advisory-not-detected), instead of only warning'
         type: boolean
-        default: false
+        default: true
       enable-machete:
         description: 'Run cargo machete (unused deps)'
         type: boolean
@@ -78,11 +78,15 @@ on:
       fail-on-audit:
         description: 'Fail the workflow on cargo audit advisories (often unfixable upstream)'
         type: boolean
-        default: false
+        default: true
       fail-on-machete:
         description: 'Fail the workflow on cargo machete unused-dep findings'
         type: boolean
-        default: false
+        default: true
+      fail-on-warnings:
+        description: 'Fail on any compiler, rustdoc, clippy or cargo deny warning. Sets CARGO_BUILD_WARNINGS=deny (Cargo 1.97 or later), which keeps the rustflags of .cargo/config.toml, and passes `-D warnings` to cargo deny. A duplicate crate or an unused licence allowance then fails: fix it, or name it in deny.toml.'
+        type: boolean
+        default: true
       audit-ignore:
         description: 'Comma-separated RUSTSEC IDs to ignore (e.g. RUSTSEC-2023-0071)'
         type: string
@@ -180,6 +184,7 @@ permissions:
 
 env:
   SCCACHE_ENDPOINT: sccache-s3.github-runner.svc.cluster.local:3900
+  CARGO_BUILD_WARNINGS: ${{ inputs.fail-on-warnings && 'deny' || 'warn' }}
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
 
@@ -201,6 +206,8 @@ jobs:
         working-directory: ${{ inputs.working-directory }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - if: inputs.lfs
         name: Fetch LFS objects
         env:
@@ -255,8 +262,16 @@ jobs:
           toolchain: ${{ steps.toolchain.outputs.channel }}
           components: ${{ env.COVERAGE_IN_TEST == 'true' && (inputs.rust-components != '' && format('{0}, llvm-tools-preview', inputs.rust-components) || 'llvm-tools-preview') || inputs.rust-components }}
           targets: ${{ inputs.rust-targets }}
+      - name: Require a Cargo that can deny warnings
+        if: inputs.fail-on-warnings
+        run: |
+          minor=$(cargo --version | sed -nE 's/^cargo 1\.([0-9]+)\..*/\1/p')
+          if [ "${minor:-0}" -lt 97 ]; then
+            echo "::error::Cargo 1.97 or later is needed to fail on warnings. Raise the toolchain, or set fail-on-warnings: false."
+            exit 1
+          fi
       - if: inputs.cache
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           workspaces: ${{ inputs.working-directory }}
           # On our runners sccache owns target/ (garage on their node), and caching
@@ -317,7 +332,7 @@ jobs:
         if: env.COVERAGE_IN_TEST == 'true' && inputs.enable-sonar
         # Side output: losing the upload must not fail the gate that produced it.
         continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: sonar-coverage-${{ inputs.sonar-project-key || github.event.repository.name }}
           path: ${{ inputs.working-directory }}/lcov.info
@@ -343,7 +358,7 @@ jobs:
         if: env.COVERAGE_IN_TEST == 'true' && inputs.coverage-upload-as != ''
         # Side output: losing the upload must not fail the gate that produced it.
         continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: ${{ inputs.coverage-upload-as }}
           path: ${{ runner.temp }}/sonarcov/${{ inputs.coverage-upload-as }}.lcov
@@ -373,6 +388,8 @@ jobs:
         working-directory: ${{ inputs.working-directory }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - if: inputs.lfs
         name: Fetch LFS objects
         env:
@@ -426,12 +443,20 @@ jobs:
           toolchain: ${{ steps.toolchain.outputs.channel }}
           components: ${{ inputs.integration-coverage-upload-as != '' && (inputs.rust-components != '' && format('{0}, llvm-tools-preview', inputs.rust-components) || 'llvm-tools-preview') || inputs.rust-components }}
           targets: ${{ inputs.rust-targets }}
+      - name: Require a Cargo that can deny warnings
+        if: inputs.fail-on-warnings
+        run: |
+          minor=$(cargo --version | sed -nE 's/^cargo 1\.([0-9]+)\..*/\1/p')
+          if [ "${minor:-0}" -lt 97 ]; then
+            echo "::error::Cargo 1.97 or later is needed to fail on warnings. Raise the toolchain, or set fail-on-warnings: false."
+            exit 1
+          fi
       - if: inputs.integration-coverage-upload-as != ''
         uses: taiki-e/install-action@76c2e6406e52637deed7160d77bded76bd83e06e # v2.87.14
         with:
           tool: cargo-llvm-cov
       - if: inputs.cache
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           workspaces: ${{ inputs.working-directory }}
           # sccache owns target/ — double-caching it thrashes disk (see the
@@ -554,6 +579,8 @@ jobs:
         working-directory: ${{ inputs.working-directory }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - if: inputs.apt-packages != '' && runner.os == 'Linux'
         name: Install apt packages
         env:
@@ -598,7 +625,7 @@ jobs:
         with:
           toolchain: ${{ steps.toolchain.outputs.channel }}
       - if: inputs.cache
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           workspaces: ${{ inputs.working-directory }}
           # Nothing is compiled here (audit and deny read Cargo.lock), so target/
@@ -659,6 +686,7 @@ jobs:
         env:
           DENY_FLAGS: ${{ inputs.deny-flags }}
           DENY_UNUSED_IGNORES: ${{ inputs.deny-fail-on-unused-ignores }}
+          FAIL_ON_WARNINGS: ${{ inputs.fail-on-warnings }}
         run: |
           for attempt in 1 2 3; do
             if cargo deny fetch db; then
@@ -675,20 +703,24 @@ jobs:
           if [ "$DENY_UNUSED_IGNORES" = "true" ]; then
             LINTS="-D advisory-not-detected"
           fi
+          if [ "$FAIL_ON_WARNINGS" = "true" ]; then
+            LINTS="$LINTS -D warnings"
+          fi
           cargo deny $DENY_FLAGS check $LINTS
       - name: cargo machete (unused deps)
         if: inputs.enable-machete
+        env:
+          FAIL_ON_MACHETE: ${{ inputs.fail-on-machete }}
         run: |
           set +e
           cargo machete
           EXIT=$?
           set -e
-          if [ "${{ inputs.fail-on-machete }}" = "true" ]; then
-            exit $EXIT
-          fi
-          if [ "$EXIT" != "0" ]; then
+          if [ "$EXIT" = "1" ] && [ "$FAIL_ON_MACHETE" != "true" ]; then
             echo "::warning::cargo machete found unused dependencies"
+            exit 0
           fi
+          exit $EXIT
 
   typos:
     name: Typos
@@ -696,6 +728,8 @@ jobs:
     runs-on: ${{ inputs.runner != '' && inputs.runner || (github.event.repository.private && 'ferrlabs-k8s-light' || 'ubuntu-latest') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - uses: crate-ci/typos@d43b6c087ac471e2ea7b8af622ff15f05c0c365b # master
         with:
           files: ${{ inputs.working-directory }}
@@ -716,6 +750,8 @@ jobs:
         working-directory: ${{ inputs.working-directory }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - if: inputs.lfs
         name: Fetch LFS objects
         env:
@@ -769,8 +805,16 @@ jobs:
         with:
           toolchain: ${{ steps.toolchain.outputs.channel }}
           components: llvm-tools-preview
+      - name: Require a Cargo that can deny warnings
+        if: inputs.fail-on-warnings
+        run: |
+          minor=$(cargo --version | sed -nE 's/^cargo 1\.([0-9]+)\..*/\1/p')
+          if [ "${minor:-0}" -lt 97 ]; then
+            echo "::error::Cargo 1.97 or later is needed to fail on warnings. Raise the toolchain, or set fail-on-warnings: false."
+            exit 1
+          fi
       - if: inputs.cache
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           workspaces: ${{ inputs.working-directory }}
           # On our runners sccache owns target/ (garage on their node), and caching
@@ -802,7 +846,7 @@ jobs:
         env:
           FERRFLOW_HMAC_SECRET: ${{ secrets.FERRFLOW_HMAC_SECRET }}
         run: |
-          cargo install --locked cargo-tarpaulin
+          CARGO_BUILD_WARNINGS=warn cargo install --locked cargo-tarpaulin
           cargo tarpaulin --out xml --skip-clean
       - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
@@ -814,7 +858,7 @@ jobs:
         if: inputs.enable-sonar
         # Side output: losing the upload must not fail the gate that produced it.
         continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: sonar-coverage-${{ inputs.sonar-project-key || github.event.repository.name }}
           path: ${{ inputs.working-directory }}/${{ inputs.coverage-tool == 'llvm-cov' && 'lcov.info' || 'cobertura.xml' }}
@@ -845,7 +889,7 @@ jobs:
         if: inputs.coverage-upload-as != '' && inputs.coverage-tool == 'llvm-cov'
         # Side output: losing the upload must not fail the gate that produced it.
         continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: ${{ inputs.coverage-upload-as }}
           path: ${{ runner.temp }}/sonarcov/${{ inputs.coverage-upload-as }}.lcov

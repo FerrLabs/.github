@@ -29,6 +29,7 @@ Hosting the reusables in the **public** `.github` repo (rather than the private 
 
 ## Conventions
 
+- Warnings, audits and security findings fail the build. See [docs/blocking-checks.md](../docs/blocking-checks.md).
 - Default runner: `ubuntu-latest` (GitHub-hosted, free on public repos). Private repos override by passing `runner: ferrlabs-k8s` to the reusable workflows to use the self-hosted Kubernetes cluster and avoid GitHub Actions billing.
 - Pinned major versions for trusted official actions (`actions/checkout@v6`, `dtolnay/rust-toolchain@stable`, etc.).
 - Coverage is uploaded to Codecov when `CODECOV_TOKEN` is set; failures are non-blocking.

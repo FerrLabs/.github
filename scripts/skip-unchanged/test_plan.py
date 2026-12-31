@@ -691,6 +691,7 @@ class RuntimeTest(unittest.TestCase):
             hanging.write_text("#!/bin/sh\nexec sleep 20\n")
             hanging.chmod(0o755)
             env = os.environ | {"PATH": f"{directory}:{os.environ['PATH']}", "GITHUB_ACTION_PATH": directory}
+            # nosemgrep: dangerous-subprocess-use-audit
             stopped = subprocess.run(["bash", "-c", command.replace("180", "1")], env=env)
         self.assertEqual(stopped.returncode, 124)
 

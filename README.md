@@ -26,6 +26,10 @@ inherited automatically by any repo that does not ship its own version.
 | `SECURITY.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SUPPORT.md` | Community health files inherited org-wide. |
 | `.github/ISSUE_TEMPLATE/`, `.github/PULL_REQUEST_TEMPLATE.md` | Default issue and PR templates inherited by repos without their own. |
 
+## Blocking by default
+
+Warnings, audits and security findings fail the reusable workflows. See [docs/blocking-checks.md](docs/blocking-checks.md) to accept a finding or turn a gate off.
+
 ## How inheritance works
 
 GitHub falls back to this repo when a target repo is missing a given file:

@@ -32,22 +32,22 @@ on:
         description: 'Fail the workflow on any CVE found by osv-scanner'
         type: boolean
         required: false
-        default: false
+        default: true
       fail-on-secret:
         description: 'Fail the workflow on any secret found by gitleaks or trufflehog'
         type: boolean
         required: false
-        default: false
+        default: true
       fail-on-actions:
         description: 'Fail the workflow on any GitHub Actions security finding from zizmor'
         type: boolean
         required: false
-        default: false
+        default: true
       fail-on-sast:
         description: 'Fail the workflow on any SAST finding from OpenGrep'
         type: boolean
         required: false
-        default: false
+        default: true
       runner:
         description: 'Override the runner label. Empty (default) auto-selects by repo visibility: private repos use the self-hosted ferrlabs-k8s pool, public repos use ubuntu-latest.'
         type: string
@@ -102,6 +102,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
+          persist-credentials: false
       - name: Install gitleaks
         run: |
           VERSION=8.21.2
@@ -117,7 +118,7 @@ jobs:
         env:
           GITLEAKS_CONFIG: ${{ inputs.gitleaks-config }}
         run: |
-          ARGS=(detect --source . --redact --verbose --report-format sarif --report-path gitleaks.sarif)
+          ARGS=(detect --source . --redact --verbose --report-format sarif --report-path gitleaks.sarif --exit-code 2)
           if [ -n "$GITLEAKS_CONFIG" ]; then
             ARGS+=(--config "$GITLEAKS_CONFIG")
           fi
@@ -125,15 +126,14 @@ jobs:
           gitleaks "${ARGS[@]}"
           EXIT=$?
           set -e
-          if [ "${{ inputs.fail-on-secret }}" = "true" ]; then
-            exit $EXIT
+          if [ "$EXIT" = "2" ] && [ "${{ inputs.fail-on-secret }}" != "true" ]; then
+            echo "::warning::gitleaks found potential secrets (fail-on-secret is false)"
+            exit 0
           fi
-          if [ "$EXIT" != "0" ]; then
-            echo "::warning::gitleaks found potential secrets — see SARIF in Security tab. Set fail-on-secret: true to make this blocking."
-          fi
+          exit $EXIT
       - name: Upload SARIF
         if: ${{ always() && !github.event.repository.private }}
-        uses: github/codeql-action/upload-sarif@b96794f015dfd88f77b49b1c93e0fa7110f94c63 # v4
+        uses: github/codeql-action/upload-sarif@b96794f015dfd88f77b49b1c93e0fa7110f94c63 # v4.38.0
         with:
           sarif_file: gitleaks.sarif
           category: gitleaks
@@ -145,6 +145,8 @@ jobs:
     if: ${{ !github.event.repository.private || inputs.run-on-private }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - name: Detect Go module
         id: detect
         run: |
@@ -180,15 +182,26 @@ jobs:
           set +e
           osv-scanner scan source \
             --output=osv-results.sarif --format=sarif \
-            $OSV_SCAN_ARGS
-          EXIT=$?
+            $OSV_SCAN_ARGS 2>&1 | tee "$RUNNER_TEMP/osv.log"
+          EXIT=${PIPESTATUS[0]}
           set -e
-          if [ "$FAIL_ON_CVE" = "true" ]; then
-            exit $EXIT
+          if grep -q 'Error during extraction' "$RUNNER_TEMP/osv.log"; then
+            echo "::error::osv-scanner could not read a lockfile"
+            exit 1
           fi
+          case "$EXIT" in
+            0|128) exit 0 ;;
+            1) ;;
+            *) echo "::error::osv-scanner could not run (exit $EXIT)"; exit "$EXIT" ;;
+          esac
+          osv-scanner scan source $OSV_SCAN_ARGS || true
+          if [ "$FAIL_ON_CVE" = "true" ]; then
+            exit 1
+          fi
+          echo "::warning::osv-scanner found vulnerabilities (fail-on-cve is false)"
       - name: Upload SARIF
         if: ${{ always() && hashFiles('osv-results.sarif') != '' && !github.event.repository.private }}
-        uses: github/codeql-action/upload-sarif@b96794f015dfd88f77b49b1c93e0fa7110f94c63 # v4
+        uses: github/codeql-action/upload-sarif@b96794f015dfd88f77b49b1c93e0fa7110f94c63 # v4.38.0
         with:
           sarif_file: osv-results.sarif
           category: osv-scanner
@@ -200,6 +213,8 @@ jobs:
     if: ${{ !github.event.repository.private || inputs.run-on-private }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - name: Install OpenGrep
         run: |
           VERSION=1.9.0
@@ -225,8 +240,11 @@ jobs:
           DEST="$RUNNER_TEMP/opengrep-rules"
           mkdir -p "$DEST"
           TARBALL="$RUNNER_TEMP/opengrep-rules.tar.gz"
-          curl -fsSL -o "$TARBALL" https://codeload.github.com/opengrep/opengrep-rules/tar.gz/f1d2b562b414783763fd02a6ed2736eaed622efa
+          curl -fsSL --retry 3 --retry-all-errors -o "$TARBALL" https://codeload.github.com/opengrep/opengrep-rules/tar.gz/f1d2b562b414783763fd02a6ed2736eaed622efa
           tar -xzf "$TARBALL" -C "$DEST" --strip-components=1
+          rm -rf "$DEST/stats" "$DEST/yaml/semgrep"
+          find "$DEST" -mindepth 1 -name '.*' -prune -exec rm -rf {} +
+          find "$DEST" -type f \( -name '*.yml' -o -name '*.yaml' \) ! -exec grep -q '^rules:' {} \; -delete
           echo "path=$DEST" >> "$GITHUB_OUTPUT"
       - name: Fetch the FerrLabs ruleset
         id: ferrlabs-rules
@@ -239,14 +257,9 @@ jobs:
           # is not itself part of the tree being scanned.
           DEST="$RUNNER_TEMP/ferrlabs-sast.yml"
           URL="https://raw.githubusercontent.com/FerrLabs/.github/${REF}/sast/ferrlabs.yml"
-          if curl -fsSL "$URL" -o "$DEST"; then
-            echo "path=$DEST" >> "$GITHUB_OUTPUT"
-            echo "Loaded FerrLabs ruleset from $REF"
-          else
-            # Never fail the security scan because our own rules are
-            # unreachable — the community set still runs.
-            echo "::warning::Could not fetch the FerrLabs ruleset from $URL — scanning without it."
-          fi
+          curl -fsSL --retry 3 --retry-all-errors "$URL" -o "$DEST"
+          echo "path=$DEST" >> "$GITHUB_OUTPUT"
+          echo "Loaded FerrLabs ruleset from $REF"
       - name: Run OpenGrep
         env:
           FERRLABS_RULES: ${{ steps.ferrlabs-rules.outputs.path }}
@@ -258,6 +271,7 @@ jobs:
             EXTRA+=(-f "$FERRLABS_RULES")
           fi
           opengrep scan \
+            --no-rewrite-rule-ids \
             --sarif-output=opengrep.sarif \
             --error \
             -f "$RULES_PATH" \
@@ -267,20 +281,14 @@ jobs:
           set -e
           echo "opengrep exit: $EXIT"
           # opengrep/semgrep: 0 = clean, 1 = findings, >=2 = internal error.
-          if [ "$EXIT" -ge 2 ]; then
-            echo "::warning::OpenGrep errored (exit $EXIT) — not failing the scan."
+          if [ "$EXIT" = "1" ] && [ "${{ inputs.fail-on-sast }}" != "true" ]; then
+            echo "::warning::OpenGrep found SAST issues (fail-on-sast is false)"
             exit 0
           fi
-          if [ "$EXIT" = "1" ]; then
-            echo "::warning::OpenGrep found SAST issues — see the Security tab (SARIF). Set fail-on-sast: true to make this blocking."
-            if [ "${{ inputs.fail-on-sast }}" = "true" ]; then
-              exit 1
-            fi
-          fi
-          exit 0
+          exit $EXIT
       - name: Upload SARIF
         if: ${{ always() && hashFiles('opengrep.sarif') != '' && !github.event.repository.private }}
-        uses: github/codeql-action/upload-sarif@b96794f015dfd88f77b49b1c93e0fa7110f94c63 # v4
+        uses: github/codeql-action/upload-sarif@b96794f015dfd88f77b49b1c93e0fa7110f94c63 # v4.38.0
         with:
           sarif_file: opengrep.sarif
           category: opengrep
@@ -292,6 +300,8 @@ jobs:
     if: ${{ !github.event.repository.private || inputs.run-on-private }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - name: Install zizmor
         env:
           PIP_BREAK_SYSTEM_PACKAGES: '1'
@@ -310,18 +320,19 @@ jobs:
           fi
           # zizmor exits 0 in SARIF mode even with findings, so gate on the
           # finding count rather than the exit code.
-          zizmor --format sarif . > zizmor.sarif || true
-          COUNT=$(jq '[.runs[0].results[]] | length' zizmor.sarif 2>/dev/null || echo 0)
+          zizmor --format sarif . > zizmor.sarif
+          COUNT=$(jq '[.runs[0].results[]] | length' zizmor.sarif)
           echo "zizmor findings: $COUNT"
           if [ "$COUNT" -gt 0 ]; then
-            echo "::warning::zizmor found $COUNT GitHub Actions security finding(s) — see the Security tab (SARIF). Set fail-on-actions: true to make this blocking."
+            zizmor . || true
             if [ "${{ inputs.fail-on-actions }}" = "true" ]; then
               exit 1
             fi
+            echo "::warning::zizmor found $COUNT finding(s) (fail-on-actions is false)"
           fi
       - name: Upload SARIF
         if: ${{ always() && hashFiles('zizmor.sarif') != '' && !github.event.repository.private }}
-        uses: github/codeql-action/upload-sarif@b96794f015dfd88f77b49b1c93e0fa7110f94c63 # v4
+        uses: github/codeql-action/upload-sarif@b96794f015dfd88f77b49b1c93e0fa7110f94c63 # v4.38.0
         with:
           sarif_file: zizmor.sarif
           category: zizmor
@@ -335,6 +346,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
+          persist-credentials: false
       - name: Install trufflehog
         run: |
           mkdir -p "$RUNNER_TEMP/bin"
@@ -354,17 +366,18 @@ jobs:
           set -e
           echo "trufflehog exit: $EXIT"
           if [ -s trufflehog.json ]; then
-            echo "::warning::trufflehog found verified secrets — see artifact"
-            jq -r '. | "\(.SourceMetadata.Data.Git.repository) \(.DetectorName) \(.Raw)"' trufflehog.json | head -20
+            jq -r '"\(.DetectorName) \(.SourceMetadata.Data.Git.file):\(.SourceMetadata.Data.Git.line) \(.SourceMetadata.Data.Git.commit)"' trufflehog.json | head -20
           fi
-          if [ "${{ inputs.fail-on-secret }}" = "true" ]; then
-            exit $EXIT
+          if [ "$EXIT" = "183" ] && [ "${{ inputs.fail-on-secret }}" != "true" ]; then
+            echo "::warning::trufflehog found verified secrets (fail-on-secret is false)"
+            exit 0
           fi
+          exit $EXIT
       - name: Upload findings
         if: always()
         # Side output: losing the upload must not fail the gate that produced it.
         continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: trufflehog-findings
           path: trufflehog.json

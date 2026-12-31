@@ -11,6 +11,7 @@ permissions:
   contents: read
 
 env:
+  CARGO_BUILD_WARNINGS: deny
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
 
@@ -46,7 +47,7 @@ jobs:
       - name: cargo audit (RustSec advisories)
         run: cargo audit --deny warnings
       - name: cargo deny (advisories + bans + licenses + sources)
-        run: cargo deny --all-features check
+        run: cargo deny --all-features check -D warnings
       - name: cargo machete (unused deps)
         run: cargo machete
 

@@ -72,7 +72,7 @@ jobs:
                 sleep $((attempt * 15))
               done
             ) || { echo "could not fetch the advisory database for $dir" >> "$RUNNER_TEMP/deny-report.txt"; status=1; echo "::endgroup::"; continue; }
-            if ! (cd "$dir" && cargo deny --color never $DENY_FLAGS check -D advisory-not-detected advisories) 2> "$RUNNER_TEMP/deny-out.txt"; then
+            if ! (cd "$dir" && cargo deny --color never $DENY_FLAGS check -D warnings advisories) 2> "$RUNNER_TEMP/deny-out.txt"; then
               status=1
               echo "$dir" >> "$RUNNER_TEMP/deny-report.txt"
               grep -E '^(error|warning)\[|ID:|id = "RUSTSEC' "$RUNNER_TEMP/deny-out.txt" | cut -c1-160 >> "$RUNNER_TEMP/deny-report.txt" || true

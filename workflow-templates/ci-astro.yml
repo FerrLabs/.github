@@ -26,7 +26,7 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
       - name: Astro check
-        run: pnpm exec astro check
+        run: pnpm exec astro check --minimumFailingSeverity warning
       - name: Lint
         run: pnpm lint
       - name: Build
@@ -54,8 +54,7 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
       - name: Check i18n parity (EN/FR)
-        run: pnpm run check:i18n
-        continue-on-error: true
+        run: pnpm run --if-present check:i18n
 
   lighthouse:
     name: Lighthouse CI
@@ -74,6 +73,6 @@ jobs:
       - name: Run Lighthouse
         run: |
           npm install -g @lhci/cli@0.14.x
-          lhci autorun --collect.staticDistDir=dist || true
+          lhci autorun --collect.staticDistDir=dist
         env:
           LHCI_GITHUB_APP_TOKEN: ${{ secrets.LHCI_GITHUB_APP_TOKEN }}

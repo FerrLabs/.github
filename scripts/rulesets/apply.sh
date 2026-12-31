@@ -44,7 +44,7 @@ done
 log() { printf '%s\n' "$*" >&2; }
 stamp() { date -u +%Y%m%dT%H%M%SZ; }
 
-writes_enabled() { $apply; }
+writes_enabled() { [ "$apply" = true ]; }
 
 diff_bodies() {
   diff -u --label before --label after <(jq -S . "$1") <(jq -S . "$2")
@@ -53,7 +53,7 @@ diff_bodies() {
 backup_current() {
   local token=$1 id=$2 json=$3 file
   mkdir -p "$BACKUP_DIR"
-  file=$BACKUP_DIR/$token-$id-$(stamp).json
+  file="$BACKUP_DIR/$token-$id-$(stamp).json"
   printf '%s\n' "$json" > "$file"
   chmod 600 "$file"
   log "backup: $file"
@@ -98,7 +98,7 @@ org_ruleset() {
   put_ruleset "org-$ORG" "orgs/$ORG/rulesets/$id" "$id" "$json" "$after"
   local rc=$?
   rm -f "$after"
-  return $rc
+  return "$rc"
 }
 
 proposed_for() {
@@ -155,7 +155,7 @@ repo_checks() {
   put_ruleset "$name" "repos/$repo/rulesets/$id" "$id" "$json" "$after"
   local rc=$?
   rm -f "$after"
-  return $rc
+  return "$rc"
 }
 
 do_rollback() {
@@ -181,27 +181,27 @@ do_rollback() {
   put_ruleset "rollback-$(basename "$source")" "$path" "$id" "$current" "$tmp"
   local rc=$?
   rm -f "$tmp"
-  return $rc
+  return "$rc"
 }
 
 command -v gh >/dev/null && command -v jq >/dev/null || { log "gh and jq are required"; exit 1; }
 
 if [ -n "$rollback" ]; then do_rollback "$rollback"; exit $?; fi
 
-if $do_all; then
+if [ "$do_all" = true ]; then
   do_org=true
   mapfile -t repos < <(jq -r 'keys[]' "$CHECKS_FILE")
 fi
 
-if ! $do_org && [ ${#repos[@]} -eq 0 ]; then
-  if $apply; then log "--apply needs --org, --repo or --all"; exit 2; fi
+if [ "$do_org" = false ] && [ ${#repos[@]} -eq 0 ]; then
+  if [ "$apply" = true ]; then log "--apply needs --org, --repo or --all"; exit 2; fi
   do_org=true
   mapfile -t repos < <(jq -r 'keys[]' "$CHECKS_FILE")
 fi
 
-$apply || log "DRY RUN: no write will be made (add --apply to write)"
+[ "$apply" = true ] || log "DRY RUN: no write will be made (add --apply to write)"
 
 rc=0
-$do_org && { org_ruleset || rc=1; }
+[ "$do_org" = true ] && { org_ruleset || rc=1; }
 for r in "${repos[@]}"; do repo_checks "$r" || rc=1; done
-exit $rc
+exit "$rc"
