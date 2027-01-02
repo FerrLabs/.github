@@ -11,16 +11,16 @@ const COPY = {
   en: { path: '/', title: 'Home', body: 'Welcome', other: 'fr' },
   fr: { path: '/fr/', title: 'Accueil', body: 'Bienvenue', other: 'en' },
 };
+const ALTERNATES = [
+  '<link rel="alternate" hreflang="en" href="https://example.com/">',
+  '<link rel="alternate" hreflang="fr" href="https://example.com/fr/">',
+].join('');
 const roots = [];
 
 after(() => Promise.all(roots.map((root) => rm(root, { recursive: true, force: true }))));
 
 function page(lang, { inPlace, updatesTitle, translated }) {
-  const alternates = translated
-    ? Object.entries(COPY)
-        .map(([code, { path }]) => `<link rel="alternate" hreflang="${code}" href="https://example.com${path}">`)
-        .join('')
-    : '';
+  const alternates = translated ? ALTERNATES : '';
   return `<!doctype html>
 <html lang="${lang}">
 <head><meta charset="utf-8"><link rel="icon" href="data:,">${alternates}<title>${COPY[lang].title}</title></head>
