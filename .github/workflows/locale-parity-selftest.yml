@@ -1,0 +1,38 @@
+name: Locale parity self-test
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/locale-parity-selftest.yml'
+      - 'scripts/locale-parity/**'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/locale-parity-selftest.yml'
+      - 'scripts/locale-parity/**'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    name: Checker tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: scripts/locale-parity
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 26
+      - run: npm ci --ignore-scripts
+      - run: npx playwright install --with-deps chromium
+      - run: node --test test.mjs
