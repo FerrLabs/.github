@@ -11,7 +11,7 @@
 
 - Each translated page has `<link rel="alternate" hreflang="...">` for itself and for its translations.
 - The picker is `flr-site-locale-picker` from `@ferrlabs/ui-ng`: its first button opens an overlay with one `a[hreflang]` per language.
-- The repository installs with pnpm and declares `packageManager`.
+- The `package.json` in `working-directory` declares `packageManager` and installs with pnpm from its lockfile.
 
 ## Caller
 
@@ -30,7 +30,8 @@
 |---|---|
 | `package` | required |
 | `output-directory` | required, relative to the repository root |
-| `build-command` | `pnpm --filter <package> build` |
+| `working-directory` | `.`, where `package.json` and the lockfile are |
+| `build-command` | `pnpm --filter <package> build`, run from `working-directory` |
 | `runner` | `ferrlabs-k8s` for private repositories, `ubuntu-latest` for public ones |
 | `node-version` | `26` |
 
