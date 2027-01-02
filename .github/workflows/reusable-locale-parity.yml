@@ -1,0 +1,73 @@
+name: Reusable — Locale parity
+
+on:
+  workflow_call:
+    inputs:
+      package:
+        description: 'pnpm filter of the site package (e.g. "@ferrfleet/site"). Installed with its workspace dependencies.'
+        type: string
+        required: true
+      output-directory:
+        description: 'Prerendered output to check, relative to the repository root (e.g. site/dist/analog/public)'
+        type: string
+        required: true
+      build-command:
+        description: 'Command that builds the site, run from the repository root. Empty runs "pnpm --filter <package> build".'
+        type: string
+        default: ''
+      runner:
+        description: 'Override the runner label. Empty (default) auto-selects by repo visibility: private repos use the self-hosted ferrlabs-k8s (medium) pool, public repos use ubuntu-latest.'
+        type: string
+        default: ''
+      node-version:
+        description: 'Node.js version'
+        type: string
+        default: '26'
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Language switch
+    runs-on: ${{ inputs.runner != '' && inputs.runner || (github.event.repository.private && 'ferrlabs-k8s' || 'ubuntu-latest') }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: ${{ inputs.node-version }}
+      - name: Install dependencies
+        env:
+          PACKAGE: ${{ inputs.package }}
+        run: pnpm install --frozen-lockfile --filter "$PACKAGE..."
+      - name: Build
+        env:
+          PACKAGE: ${{ inputs.package }}
+          BUILD_COMMAND: ${{ inputs.build-command }}
+          NODE_OPTIONS: --max-old-space-size=4096
+        run: bash -eo pipefail -c "${BUILD_COMMAND:-pnpm --filter \"\$PACKAGE\" build}"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .locale-parity
+          sparse-checkout: scripts/locale-parity
+          persist-credentials: false
+
+      - name: Install the checker and Chromium
+        run: |
+          mv .locale-parity/scripts/locale-parity "$RUNNER_TEMP/locale-parity"
+          rm -rf .locale-parity
+          cd "$RUNNER_TEMP/locale-parity"
+          npm ci --ignore-scripts
+          npx playwright install --with-deps chromium
+
+      - name: Compare every language switch with a fresh load
+        env:
+          OUTPUT_DIRECTORY: ${{ inputs.output-directory }}
+        run: node "$RUNNER_TEMP/locale-parity/check.mjs" "$OUTPUT_DIRECTORY"
